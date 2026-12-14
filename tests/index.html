@@ -4,12 +4,13 @@
 <body><h1 id="summary">실행 중…</h1><ul id="results"></ul>
 <script type="module">
 import { run } from './harness.js';
-const files = ['time','stats','ranking','partners','schedule','schedule2'];
+const files = ['time','stats','ranking','partners','schedule','schedule2','store'];
 try {
   for (const f of files) await import(`./${f}.test.js`);
 } catch (e) {
   document.getElementById('summary').textContent = '통과 0 · 실패 1';
   const li = document.createElement('li'); li.className = 'f'; li.textContent = '✘ 로드 실패 — ' + e.message; document.getElementById('results').append(li);
+  if (location.search.includes('report=1')) await fetch('/__results', { method: 'POST', body: '  ✘ 로드 실패 — ' + e.message + '\n통과 0 · 실패 1' });
   throw e;
 }
 await run();
