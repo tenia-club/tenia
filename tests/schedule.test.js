@@ -1,0 +1,22 @@
+import { test, eq, ok } from './harness.js';
+import { T6, makePlayers, withLate, gen, allMatches, gamesPerPlayer, gamesOf, noDuplicates, partnerRepeats, teamSum } from './schedule-helpers.js';
+import { roundTimes, availableRounds } from '../js/core/time.js';
+
+const P25 = makePlayers(25);
+const R25 = gen(P25);
+test('25명 6라운드: 라운드마다 3코트, 휴식 13명', () => ok(R25.rounds.length === 6 && R25.rounds.every(x => x.matches.length === 3 && x.rest.length === 13)));
+test('경기 수 차이 최대 1', () => { const c = gamesPerPlayer(R25, P25); ok(Math.max(...c) - Math.min(...c) <= 1, JSON.stringify(c)); });
+test('한 라운드에 같은 사람 두 번 없음', () => ok(R25.rounds.every(noDuplicates)));
+test('라운드 시각과 코트 번호', () => { eq(R25.rounds.map(r => r.time), T6); eq(R25.rounds[0].matches.map(m => m.court), [1, 2, 3]); });
+test('팀합 차이: 모든 경기 ≤ 1', () => ok(allMatches(R25).every(m => Math.abs(teamSum(m.a, P25) - teamSum(m.b, P25)) <= 1)));
+const P16 = makePlayers(16);
+test('16명 6라운드 파트너 중복 0', () => eq(partnerRepeats(gen(P16)), 0));
+test('short round uses fewer courts', () => { const r = gen(withLate(P25, 18, '13:30')); eq(r.rounds[0].matches.length, 1); ok(r.warnings.some(w => w.code === 'SHORT_ROUND' && w.round === 0)); });
+test('under four players gives empty round', () => { const r = gen(withLate(P25, 22, '13:30')); eq(r.rounds[0].matches.length, 0); ok(r.warnings.some(w => w.code === 'EMPTY_ROUND' && w.round === 0)); });
+const mixedAvail = P25.map((p, i) => i % 5 === 0 ? { ...p, avail: availableRounds({ arrive: '14:00', leave: null }, T6) } : i % 5 === 1 ? { ...p, avail: availableRounds({ arrive: null, leave: '15:00' }, T6) } : p);
+test('늦참·조퇴자는 없는 라운드에 배정 안 됨', () => { const r = gen(mixedAvail); ok(r.rounds.every((rd, ri) => rd.matches.every(m => [...m.a, ...m.b].every(pid => mixedAvail.find(p => p.pid === pid).avail[ri])))); });
+test('늦참자(3라운드 가능)는 1–2경기', () => { const r = gen(withLate(P25, 1, '14:30')); const g = gamesOf(r, 'p0'); ok(g >= 1 && g <= 2, 'got ' + g); });
+test('휴식 명단은 뛰지 않는 전원', () => { const rd = R25.rounds[0]; eq(new Set([...rd.rest, ...rd.matches.flatMap(m => [...m.a, ...m.b])]).size, 25); });
+test('파트너 반복이 불가피하면 경고', () => ok(gen(makePlayers(8), 1, { times: roundTimes('13:00', '19:00', 30) }).warnings.some(w => w.code === 'PARTNER_REPEAT')));
+test('같은 시드면 같은 결과', () => eq(gen(P25, 3), gen(P25, 3)));
+test('25명 생성 1초 이내', () => { const t = performance.now(); gen(P25, 9); const ms = performance.now() - t; ok(ms < 1000, ms + 'ms'); });
