@@ -15,10 +15,22 @@ export function guestRoster(sessions) {
     for (const a of s.attendees || []) {
       if (a.memberId || !a.guestName || seen.has(a.guestName)) continue;
       seen.add(a.guestName);
-      const g = map.get(a.guestName) || { name: a.guestName, visits: 0, lastDate: null, grade: 'B' };
-      g.visits++; g.lastDate = s.date; g.grade = a.guestGrade || g.grade;
+      const g = map.get(a.guestName) || { name: a.guestName, visits: 0, lastDate: null, grade: 'B', gender: 'M' };
+      g.visits++; g.lastDate = s.date; g.grade = a.guestGrade || g.grade; g.gender = a.guestGender || g.gender;
       map.set(a.guestName, g);
     }
   }
   return [...map.values()].sort((a, b) => b.visits - a.visits || a.name.localeCompare(b.name, 'ko'));
+}
+// 화면용 이름: 게스트 G와 여자 W는 작은 꼬리표로 따로 보여 준다
+export function nameParts(name, { guest, female }) {
+  const tags = [];
+  let base = name;
+  if (guest) { if (base.endsWith('G')) base = base.slice(0, -1); tags.push('G'); }
+  if (female) tags.push('W');
+  return { base, tags };
+}
+
+export function isFemale(attendee, member) {
+  return attendee?.memberId ? member?.gender === 'F' : attendee?.guestGender === 'F';
 }

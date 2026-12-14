@@ -1,17 +1,16 @@
 // 탭 3 · 대진표
-import { h, uid, dateLabel, makeNameOf, guestDisplayName } from './util.js';
+import { h, uid, dateLabel, makeNameOf, makeNameView, guestDisplayName } from './util.js';
 import { pickName, pickOption, confirmDialog, promptText, toast } from './picker.js';
 import { roundTimes, availableRounds, nextSaturday, currentRoundIndex, todayISO } from '../core/time.js';
 import { generateSchedule, regenerate, checkRound } from '../core/schedule.js';
 import { validateScore } from '../core/score.js';
 import { cumulativeStats } from '../core/stats.js';
 import { rankMembers, gradesFromRanking } from '../core/ranking.js';
-import { guestRoster, memberStatus } from '../core/roster.js';
-import { DEFAULT_CELLS, newSession, pickCurrentSession, applySlotPick, remapRounds, setAttendeeTime } from '../core/session-ops.js';
+import { guestRoster, memberStatus, isFemale } from '../core/roster.js';
+import { DEFAULT_CELLS, newSession, pickCurrentSession, applySlotPick, remapRounds, setAttendeeTime, applyExclusions, carryExclusions, toggleExclusion } from '../core/session-ops.js';
 
 // ── 모임(세션) ─────────────────────────────────────
-// 성별을 쓰지 않으므로 혼복은 늘 꺼 둔다
-const currentSession = (state) => { const s = pickCurrentSession(state, nextSaturday(new Date())); s.mixed = false; return s; };
+const currentSession = (state) => pickCurrentSession(state, nextSaturday(new Date()));
 
 const timesOf = (s) => roundTimes(s.start, s.end, s.slotMin);
 const hasScore = (r) => r.matches.some((m) => m.score);
@@ -31,7 +30,7 @@ function playersFor(session, state) {
   const players = session.attendees.map((a) => {
     const m = a.memberId ? byId.get(a.memberId) : null;
     const grade = session.grades[a.pid] || (m ? grades[m.id] || 'B' : a.guestGrade || 'B');
-    return { pid: a.pid, grade, gender: 'M', avail: availableRounds(a, times) };
+    return { pid: a.pid, grade, gender: isFemale(a, m) ? 'F' : 'M', avail: availableRounds(a, times) };
   });
   const rankOrder = [...order.filter((id) => session.attendees.some((a) => a.pid === id)), ...session.attendees.filter((a) => !a.memberId).map((a) => a.pid)];
   return { players, rankOrder };
@@ -60,6 +59,7 @@ async function save(session, app) {
 export async function render(root, state, app) {
   const s = currentSession(state);
   const nameOf = makeNameOf(s, state.members);
+  nameOf.el = makeNameView(s, state.members);
   root.append(meetingBar(s, state, app), attendeePanel(s, state, app, nameOf), actionBar(s, state, app));
   if (!s.rounds.length) {
     root.append(h('p', { class: 'empty' }, s.attendees.length < 4 ? '오늘 참가자를 4명 이상 넣으면 대진을 만들 수 있어요' : '"자동 대진" 또는 "빈 대진표(수동)"를 눌러 시작하세요'));
@@ -101,6 +101,8 @@ function meetingBar(s, state, app) {
         h('button', { class: 'chip', onclick: async () => { const v = await pickOption({ title: '시작 시각', columns: 6, options: timeOptions(6, 21).map((t) => ({ value: t, label: t })) }); if (v && v !== s.start) changeStructure({ start: v }); } }, s.start),
         '–',
         h('button', { class: 'chip', onclick: async () => { const v = await pickOption({ title: '끝 시각', columns: 6, options: timeOptions(7, 23).map((t) => ({ value: t, label: t })) }); if (v && v !== s.end) changeStructure({ end: v }); } }, s.end)),
+      h('div', { class: 'field' }, h('label', {}, '혼복'),
+        h('button', { class: 'chip' + (s.mixed ? ' on' : ''), onclick: () => changeStructure({ mixed: !s.mixed }) }, s.mixed ? '혼복 켜짐' : '꺼짐')),
       h('span', { class: 'muted' }, times.length ? `${times.length}라운드 · 30분씩` : '시간을 다시 골라 주세요')));
 }
 
@@ -139,7 +141,7 @@ function attendeePanel(s, state, app, nameOf) {
       const note = a.arrive ? `늦참 ${a.arrive}~` : a.leave ? `~${a.leave} 조퇴` : '';
       const note2 = a.arrive && a.leave ? ` · ~${a.leave} 조퇴` : '';
       grid.append(h('button', { class: 'att-cell filled', onclick: () => attendeeMenu(s, a, state, app, nameOf) },
-        h('span', {}, nameOf(a.pid), note ? h('span', { class: 'note' }, note + note2) : null),
+        h('span', {}, nameOf.el(a.pid), note ? h('span', { class: 'note' }, note + note2) : null),
         h('span', { class: 'clock', onclick: (e) => { e.stopPropagation(); timeMenu(s, a, state, app, nameOf); } }, '⏰')));
     } else grid.append(h('button', { class: 'att-cell empty-cell', onclick: () => addAttendees(s, state, app) }, '+ 이름'));
   }
@@ -170,7 +172,7 @@ async function addAttendees(s, state, app) {
     if (v === '__guest') { const g = await askGuest(s, state); if (g) { s.attendees.push(g); added++; } continue; }
     if (v.startsWith('guest:')) {
       const g = pastGuests.find((x) => x.name === v.slice(6));
-      s.attendees.push({ pid: uid('g'), memberId: null, guestName: g.name, guestGrade: g.grade, arrive: null, leave: null });
+      s.attendees.push({ pid: uid('g'), memberId: null, guestName: g.name, guestGrade: g.grade, guestGender: g.gender, arrive: null, leave: null });
       added++; continue;
     }
     s.attendees.push({ pid: v, memberId: v, arrive: null, leave: null });
@@ -189,13 +191,22 @@ async function askGuest(s, state) {
   const past = guestRoster(state.sessions).find((g) => g.name === name);
   const grade = past ? past.grade : await pickOption({ title: `${name} · 실력`, columns: 3, options: [{ value: 'A', label: '상' }, { value: 'B', label: '중' }, { value: 'C', label: '하' }] });
   if (!grade) return null;
-  return { pid: uid('g'), memberId: null, guestName: name, guestGrade: grade, arrive: null, leave: null };
+  return { pid: uid('g'), memberId: null, guestName: name, guestGrade: grade, guestGender: past?.gender || 'M', arrive: null, leave: null };
 }
 
 async function attendeeMenu(s, a, state, app, nameOf) {
-  const v = await pickOption({ title: nameOf(a.pid), columns: 2, options: [
-    { value: 'time', label: '늦참·조퇴' }, { value: 'remove', label: '참가자에서 빼기' }] });
+  const member = a.memberId ? state.members.find((m) => m.id === a.memberId) : null;
+  const female = isFemale(a, member);
+  const v = await pickOption({ title: nameOf(a.pid), columns: 3, options: [
+    { value: 'time', label: '늦참·조퇴' }, { value: 'w', label: female ? '여자 W 빼기' : '여자 W 붙이기' }, { value: 'remove', label: '참가자에서 빼기' }] });
   if (v === 'time') return timeMenu(s, a, state, app, nameOf);
+  if (v === 'w') {
+    // 회원은 다음 모임에도 기억하도록 회원 정보에, 게스트는 오늘 참가 정보에 저장
+    if (member) await app.saveMember({ ...member, gender: female ? 'M' : 'F' });
+    else a.guestGender = female ? 'M' : 'F';
+    if (s.mixed && s.rounds.length) return attendeesChanged(s, state, app, JSON.stringify(s.attendees));
+    return save(s, app);
+  }
   if (v === 'remove') {
     const before = JSON.stringify(s.attendees);
     s.attendees = s.attendees.filter((x) => x.pid !== a.pid);
@@ -254,8 +265,9 @@ function runRegenerate(s, state) {
   const mapped = remapRounds(s.rounds, times);
   if (!mapped.error) s.rounds = mapped.rounds;
   const keepThrough = s.date === todayISO() ? currentRoundIndex(times, new Date(), s.slotMin) : -1;
-  const out = regenerate(s, players, rankOrder, Date.now() & 0x7fffffff, { keepThrough });
-  s.rounds = out.rounds; s.warnings = out.warnings;
+  const before = s.rounds;
+  const out = regenerate(s, applyExclusions(players, s.rounds), rankOrder, Date.now() & 0x7fffffff, { keepThrough });
+  s.rounds = carryExclusions(before, out.rounds); s.warnings = out.warnings;
   recomputeRest(s);
 }
 
@@ -311,6 +323,7 @@ function restLabel(s, pid, ri, nameOf) {
   const t = s.rounds[ri].time;
   if (a?.arrive && t < a.arrive) return nameOf(pid) + '(늦참)';
   if (a?.leave && t >= a.leave) return nameOf(pid) + '(조퇴)';
+  if ((s.rounds[ri].excluded || []).includes(pid)) return nameOf(pid) + '(제외)';
   return nameOf(pid);
 }
 
@@ -325,7 +338,32 @@ function roundView(s, r, ri, isNow, ctxBase, state, app, nameOf) {
     h('div', { class: 'round-head' }, h('h3', {}, `${ri + 1}라운드`), h('span', { class: 'time' }, r.time), tags),
     r.matches.length ? h('div', { class: 'courts' }, r.matches.map((m) => courtView(s, r, ri, m, issues.filter((i) => i.court === m.court), state, app, nameOf))) :
       h('p', { class: 'muted' }, '이 라운드는 인원이 모자라 경기가 없어요'),
-    restPids.length ? h('div', { class: 'rest' }, '휴식: ', h('b', {}, restPids.map((p) => restLabel(s, p, ri, nameOf)).join(', '))) : null);
+    h('div', { class: 'rest-row' },
+      restPids.length ? h('div', { class: 'rest' }, '휴식: ', h('b', {}, restPids.map((p) => restLabel(s, p, ri, nameOf)).join(', '))) : h('div'),
+      h('button', { class: 'ghost small', onclick: () => editExclusions(s, r, ri, state, app, nameOf) },
+        (r.excluded || []).length ? `자동제외 ${(r.excluded || []).length}명 ✎` : '자동제외 +')));
+}
+
+// 라운드별 자동제외: 고른 사람은 이 라운드 자동 대진에서 빠진다
+async function editExclusions(s, r, ri, state, app, nameOf) {
+  const times = timesOf(s);
+  const ex = new Set(r.excluded || []);
+  const here = s.attendees.filter((a) => availableRounds(a, times)[ri]);
+  const v = await pickName({
+    title: `${ri + 1}라운드 자동제외 (누르면 넣고 빼요)`,
+    groups: [
+      { label: '제외된 사람 (누르면 다시 넣어요)', items: here.filter((a) => ex.has(a.pid)).map((a) => ({ pid: a.pid, name: nameOf(a.pid), note: '제외' })) },
+      { label: '이 라운드에 나올 수 있는 사람', items: here.filter((a) => !ex.has(a.pid)).map((a) => ({ pid: a.pid, name: nameOf(a.pid) })) },
+    ],
+  });
+  if (!v) return;
+  toggleExclusion(r, v);
+  const playing = r.matches.some((m) => [...m.a, ...m.b].includes(v));
+  if (r.excluded.includes(v) && playing) {
+    if (isKept(r)) toast(`${ri + 1}라운드는 점수가 있거나 손본 라운드라 그대로예요. 자리를 직접 바꿔 주세요`);
+    else if (await confirmDialog(`${nameOf(v)} 님이 ${ri + 1}라운드에 들어가 있어요. 점수가 없고 손보지 않은 남은 라운드를 다시 짤까요?`, '다시 짜기', '나중에')) runRegenerate(s, state);
+  }
+  await save(s, app);
 }
 
 function gamesIn(s, pid) { return s.rounds.reduce((n, r) => n + r.matches.filter((m) => [...m.a, ...m.b].includes(pid)).length, 0); }
@@ -333,7 +371,7 @@ function gamesIn(s, pid) { return s.rounds.reduce((n, r) => n + r.matches.filter
 function courtView(s, r, ri, m, issues, state, app, nameOf) {
   const slot = (team, i) => {
     const pid = m[team][i];
-    return h('button', { class: 'slot' + (pid ? '' : ' blank'), onclick: () => editSlot(s, r, ri, m, team, i, state, app, nameOf) }, pid ? nameOf(pid) : '+ 이름');
+    return h('button', { class: 'slot' + (pid ? '' : ' blank'), onclick: () => editSlot(s, r, ri, m, team, i, state, app, nameOf) }, pid ? nameOf.el(pid) : '+ 이름');
   };
   const key = `${s.id}:${ri}:${m.court}`;
   const open = state.scoreOpen === key;

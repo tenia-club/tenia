@@ -54,3 +54,20 @@ export function setAttendeeTime(a, kind, t) {
   a[kind] = t;
   return {};
 }
+// 라운드별 자동제외: 그 라운드에는 자동 대진에서 빠진다
+export function applyExclusions(players, rounds) {
+  return players.map((p) => ({ ...p, avail: p.avail.map((ok, i) => ok && !(rounds[i]?.excluded || []).includes(p.pid)) }));
+}
+
+// 다시 짠 라운드에 자동제외 명단을 같은 시각끼리 옮겨 준다
+export function carryExclusions(oldRounds, newRounds) {
+  return newRounds.map((r) => {
+    const old = oldRounds.find((o) => o.time === r.time);
+    return old?.excluded?.length ? { ...r, excluded: [...old.excluded] } : r;
+  });
+}
+
+export function toggleExclusion(round, pid) {
+  const list = round.excluded || [];
+  round.excluded = list.includes(pid) ? list.filter((x) => x !== pid) : [...list, pid];
+}

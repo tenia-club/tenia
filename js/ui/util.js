@@ -1,3 +1,4 @@
+import { nameParts, isFemale } from '../core/roster.js';
 // 화면 공용 도우미
 export function h(tag, attrs = {}, ...children) {
   const el = document.createElement(tag);
@@ -33,6 +34,17 @@ export function makeNameOf(session, members) {
     const a = session?.attendees.find((x) => x.pid === pid);
     if (a && !a.memberId) return a.guestName;
     return byId.get(a?.memberId || pid)?.name ?? '(알 수 없음)';
+  };
+}
+
+// 이름 + 작은 꼬리표(게스트 G, 여자 W)
+export function makeNameView(session, members) {
+  const byId = new Map(members.map((m) => [m.id, m]));
+  const nameOf = makeNameOf(session, members);
+  return (pid) => {
+    const a = session?.attendees.find((x) => x.pid === pid);
+    const { base, tags } = nameParts(nameOf(pid), { guest: !!a && !a.memberId, female: isFemale(a, byId.get(a?.memberId)) });
+    return h('span', { class: 'nm' }, base, tags.map((t) => h('small', { class: 'nm-tag nm-' + t }, t)));
   };
 }
 

@@ -70,7 +70,7 @@ function renderList(root, state, app) {
       h('thead', {}, h('tr', {}, h('th', {}, '이름'), h('th', {}, '연락처'), h('th', {}, '상태'), h('th', {}, ''))),
       h('tbody', {}, members.map((m) => { const st = memberStatus(m); return h('tr', { class: st === 'left' ? 'dim' : '' },
         h('td', {}, h('b', {}, m.name)),
-        h('td', {}, m.phone || '-'),
+        h('td', {}, contactCell(m)),
         h('td', {}, h('span', { class: 'tag status-' + st }, STATUS_LABEL[st])),
         h('td', { class: 'num' }, h('button', { class: 'chip', onclick: () => editMember(m, state, app) }, '수정'))); })))),
   h('div', { class: 'panel' },
@@ -82,6 +82,17 @@ function renderList(root, state, app) {
         h('td', {}, h('b', {}, g.name)),
         h('td', { class: 'num' }, `${g.visits}번`),
         h('td', { class: 'num' }, dateLabel(g.lastDate))))))));
+}
+
+// 연락처: 전화 걸기·문자·카카오톡 열기 (카톡은 특정 사람 채팅방을 바로 열 수 없어 앱만 열어요)
+function contactCell(m) {
+  const tel = (m.phone || '').replace(/[^0-9+]/g, '');
+  if (!tel) return h('span', { class: 'muted' }, '-');
+  return h('div', { class: 'contact' },
+    h('span', {}, m.phone),
+    h('a', { class: 'chip call', href: 'tel:' + tel }, '📞 전화'),
+    h('a', { class: 'chip', href: 'sms:' + tel }, '💬 문자'),
+    h('a', { class: 'chip kakao', href: 'kakaotalk://launch' }, '카톡'));
 }
 
 async function addOne(state, app) {

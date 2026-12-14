@@ -160,3 +160,10 @@ table.list tr.dim td { color: var(--muted); }
   .tabs button { padding: 10px 12px; }
   main#view { padding: 14px 12px 40px; }
 }
+.nm-tag { font-size: 0.68em; font-weight: 800; margin-left: 2px; vertical-align: 1px; opacity: 0.75; }
+.nm-tag.nm-W { color: #b0306b; opacity: 1; }
+.rest-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.ghost.small { font-size: 13px; padding: 4px 10px; min-height: 0; white-space: nowrap; }
+.contact { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.contact a.chip { display: inline-flex; align-items: center; border-radius: 10px; color: var(--ink); text-decoration: none; font-size: 13px; padding: 4px 10px; min-height: 0; }
+.contact a.kakao { background: #fee500; color: #191919; border-color: #fee500; }
