@@ -1,2 +1,407 @@
-import { h } from './util.js';
-export function render(root) { root.append(h('p', { class: 'empty' }, '준비 중')); }
+// 탭 3 · 대진표
+import { h, uid, dateLabel, makeNameOf, guestDisplayName } from './util.js';
+import { pickName, pickOption, confirmDialog, promptText, toast } from './picker.js';
+import { roundTimes, availableRounds, nextSaturday, currentRoundIndex, todayISO } from '../core/time.js';
+import { generateSchedule, regenerate, checkRound } from '../core/schedule.js';
+import { validateScore } from '../core/score.js';
+import { cumulativeStats } from '../core/stats.js';
+import { rankMembers, gradesFromRanking } from '../core/ranking.js';
+
+const DEFAULT_CELLS = 25;
+
+// ── 모임(세션) ─────────────────────────────────────
+function newSession(date, sessions) {
+  let id = 's_' + date, n = 2;
+  while (sessions.some((s) => s.id === id)) id = `s_${date}_${n++}`;
+  return { id, date, courts: 3, start: '13:00', end: '16:00', slotMin: 30, mixed: false, attendees: [], grades: {}, rounds: [], warnings: [], cellCount: DEFAULT_CELLS };
+}
+
+function currentSession(state) {
+  let s = state.sessions.find((x) => x.id === state.sessionId);
+  if (!s) {
+    const target = nextSaturday(new Date());
+    s = state.sessions.find((x) => x.date === target) || state.draft;
+    if (!s || s.date !== target) s = state.draft = newSession(target, state.sessions);
+    state.sessionId = s.id;
+  }
+  return s;
+}
+
+const timesOf = (s) => roundTimes(s.start, s.end, s.slotMin);
+const hasScore = (r) => r.matches.some((m) => m.score);
+const isKept = (r) => r.locked || hasScore(r);
+
+// 등급과 순위는 이 모임 이전 기록으로 정한다(그날 대진 안에서는 바뀌지 않음)
+function gradeContext(session, state) {
+  const before = state.sessions.filter((x) => x.date < session.date && x.id !== session.id);
+  const ranked = rankMembers(state.members, cumulativeStats(before, {}));
+  return { grades: gradesFromRanking(ranked), order: ranked.map((r) => r.memberId) };
+}
+
+function playersFor(session, state) {
+  const times = timesOf(session);
+  const { grades, order } = gradeContext(session, state);
+  const byId = new Map(state.members.map((m) => [m.id, m]));
+  const players = session.attendees.map((a) => {
+    const m = a.memberId ? byId.get(a.memberId) : null;
+    const grade = session.grades[a.pid] || (m ? grades[m.id] || 'B' : a.guestGrade || 'B');
+    return { pid: a.pid, grade, gender: m ? m.gender : a.guestGender || 'M', avail: availableRounds(a, times) };
+  });
+  const rankOrder = [...order.filter((id) => session.attendees.some((a) => a.pid === id)), ...session.attendees.filter((a) => !a.memberId).map((a) => a.pid)];
+  return { players, rankOrder };
+}
+
+function snapshotGrades(session, players) {
+  for (const p of players) if (!session.grades[p.pid]) session.grades[p.pid] = p.grade;
+}
+
+function recomputeRest(session) {
+  const all = session.attendees.map((a) => a.pid);
+  for (const r of session.rounds) {
+    const playing = new Set(r.matches.flatMap((m) => [...m.a, ...m.b]).filter(Boolean));
+    r.rest = all.filter((p) => !playing.has(p));
+  }
+}
+
+async function save(session, app) {
+  if (app.state.draft && app.state.draft.id === session.id) app.state.draft = null;
+  app.keepScroll = true;
+  await app.saveSession(session);
+  await app.rerender();
+}
+
+// ── 화면 ──────────────────────────────────────────
+export async function render(root, state, app) {
+  const s = currentSession(state);
+  const nameOf = makeNameOf(s, state.members);
+  root.append(meetingBar(s, state, app), attendeePanel(s, state, app, nameOf), actionBar(s, state, app));
+  if (!s.rounds.length) {
+    root.append(h('p', { class: 'empty' }, s.attendees.length < 4 ? '오늘 참가자를 4명 이상 넣으면 대진을 만들 수 있어요' : '"자동 대진" 또는 "빈 대진표(수동)"를 눌러 시작하세요'));
+    return;
+  }
+  const times = timesOf(s);
+  const nowIdx = s.date === todayISO() ? currentRoundIndex(times, new Date(), s.slotMin) : -1;
+  const ctxBase = checkContext(s, state);
+  s.rounds.forEach((r, ri) => root.append(roundView(s, r, ri, ri === nowIdx, ctxBase, state, app, nameOf)));
+  if (nowIdx >= 0 && nowIdx < s.rounds.length && state.scrolledFor !== s.id) {
+    state.scrolledFor = s.id;
+    setTimeout(() => root.querySelector('.round.now')?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 50);
+  }
+}
+
+function meetingBar(s, state, app) {
+  const times = timesOf(s);
+  const changeStructure = async (patch) => {
+    const next = { ...s, ...patch };
+    const newTimes = timesOf(next);
+    if (s.rounds.length) {
+      const lost = s.rounds.filter((r, i) => i >= newTimes.length && hasScore(r));
+      if (lost.length) { toast('점수가 들어간 라운드가 없어지게 돼서 바꿀 수 없어요'); return; }
+      if (!(await confirmDialog('모임 설정이 바뀌면 점수가 없고 손보지 않은 라운드를 다시 짜요. 계속할까요?', '다시 짜기'))) return;
+      Object.assign(s, patch);
+      s.rounds = s.rounds.filter((_, i) => i < newTimes.length).map((r, i) => ({ ...r, time: newTimes[i] }));
+      while (s.rounds.length < newTimes.length) s.rounds.push({ index: s.rounds.length, time: newTimes[s.rounds.length], locked: false, matches: [], rest: [] });
+      runRegenerate(s, state);
+    } else Object.assign(s, patch);
+    await save(s, app);
+  };
+  const timeOptions = (from, to) => { const out = []; for (let m = from * 60; m <= to * 60; m += 30) out.push(`${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`); return out; };
+  return h('div', { class: 'panel' },
+    h('div', { class: 'meeting-bar' },
+      h('div', { class: 'field' }, h('label', {}, '날짜'),
+        h('button', { class: 'chip on', onclick: () => chooseSession(s, state, app) }, dateLabel(s.date) + ' ▾')),
+      h('div', { class: 'field' }, h('label', {}, '코트'),
+        h('div', { class: 'seg' }, [1, 2, 3, 4, 5, 6].map((n) => h('button', { class: s.courts === n ? 'on' : '', onclick: () => n !== s.courts && changeStructure({ courts: n }) }, n)))),
+      h('div', { class: 'field' }, h('label', {}, '시간'),
+        h('button', { class: 'chip', onclick: async () => { const v = await pickOption({ title: '시작 시각', columns: 6, options: timeOptions(6, 21).map((t) => ({ value: t, label: t })) }); if (v && v !== s.start) changeStructure({ start: v }); } }, s.start),
+        '–',
+        h('button', { class: 'chip', onclick: async () => { const v = await pickOption({ title: '끝 시각', columns: 6, options: timeOptions(7, 23).map((t) => ({ value: t, label: t })) }); if (v && v !== s.end) changeStructure({ end: v }); } }, s.end)),
+      h('div', { class: 'field' }, h('label', {}, '혼복'),
+        h('button', { class: 'chip' + (s.mixed ? ' on' : ''), onclick: () => changeStructure({ mixed: !s.mixed }) }, s.mixed ? '혼복 켜짐' : '꺼짐')),
+      h('span', { class: 'muted' }, times.length ? `${times.length}라운드 · 30분씩` : '시간을 다시 골라 주세요')));
+}
+
+async function chooseSession(s, state, app) {
+  const sat = nextSaturday(new Date());
+  const upcoming = [0, 7, 14, 21].map((d) => { const x = new Date(sat + 'T12:00'); x.setDate(x.getDate() + d); return x.toISOString().slice(0, 10); });
+  const options = [
+    ...upcoming.filter((d) => !state.sessions.some((x) => x.date === d)).map((d) => ({ value: 'new:' + d, label: '새 모임 ' + dateLabel(d) })),
+    ...state.sessions.map((x) => ({ value: 'open:' + x.id, label: dateLabel(x.date) + (x.id === s.id ? ' (지금)' : ''), primary: x.id === s.id })),
+  ];
+  const v = await pickOption({ title: '모임 고르기', columns: 3, options });
+  if (!v) return;
+  if (v.startsWith('new:')) { const ns = newSession(v.slice(4), state.sessions); state.draft = ns; state.sessionId = ns.id; }
+  else state.sessionId = v.slice(5);
+  state.scrolledFor = null;
+  app.rerender();
+}
+
+// ── 오늘 참가자 칸 ─────────────────────────────────
+function attendeePanel(s, state, app, nameOf) {
+  const open = state.attOpen?.[s.id] ?? !s.rounds.length;
+  const toggle = () => { state.attOpen = { ...(state.attOpen || {}), [s.id]: !open }; app.rerender(); };
+  const cells = Math.max(s.cellCount || DEFAULT_CELLS, s.attendees.length);
+  const lateCount = s.attendees.filter((a) => a.arrive || a.leave).length;
+  const head = h('div', { class: 'panel-head' },
+    h('h2', {}, `오늘 참가자 (${s.attendees.length}명)`),
+    lateCount ? h('span', { class: 'tag warn' }, `늦참·조퇴 ${lateCount}명`) : null,
+    h('div', { class: 'spacer' }),
+    open ? h('button', { class: 'ghost', onclick: () => { s.cellCount = cells + 5; save(s, app); } }, '+5칸') : null,
+    h('button', { class: 'secondary', onclick: toggle }, open ? '접기 ▴' : '펼치기 ▾'));
+  if (!open) return h('div', { class: 'panel' }, head);
+  const grid = h('div', { class: 'attendee-grid' });
+  for (let i = 0; i < cells; i++) {
+    const a = s.attendees[i];
+    if (a) {
+      const note = a.arrive ? `늦참 ${a.arrive}~` : a.leave ? `~${a.leave} 조퇴` : '';
+      const note2 = a.arrive && a.leave ? ` · ~${a.leave} 조퇴` : '';
+      grid.append(h('button', { class: 'att-cell filled', onclick: () => attendeeMenu(s, a, state, app, nameOf) },
+        h('span', {}, nameOf(a.pid), note ? h('span', { class: 'note' }, note + note2) : null),
+        h('span', { class: 'clock', onclick: (e) => { e.stopPropagation(); timeMenu(s, a, state, app, nameOf); } }, '⏰')));
+    } else grid.append(h('button', { class: 'att-cell empty-cell', onclick: () => addAttendees(s, state, app) }, '+ 이름'));
+  }
+  return h('div', { class: 'panel' }, head, grid);
+}
+
+async function addAttendees(s, state, app) {
+  // 빈칸을 누르면 명단이 뜨고, 고를 때마다 다음 칸으로 이어진다
+  let added = 0;
+  const before = JSON.stringify(s.attendees);
+  for (;;) {
+    const taken = new Set(s.attendees.map((a) => a.memberId).filter(Boolean));
+    const members = state.members.filter((m) => m.active !== false).sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+    const v = await pickName({
+      title: `오늘 참가자 고르기 (${s.attendees.length}명)` + (added ? ` · 방금 ${added}명 추가` : ''),
+      groups: [{ label: '회원', items: members.map((m) => ({ pid: m.id, name: m.name, disabled: taken.has(m.id), note: taken.has(m.id) ? '이미 있음' : '' })) }],
+      extra: [{ label: '+ 게스트', value: '__guest' }, { label: '다 골랐어요', value: '__done' }],
+    });
+    if (!v || v === '__done') break;
+    if (v === '__guest') { const g = await askGuest(s); if (g) { s.attendees.push(g); added++; } continue; }
+    s.attendees.push({ pid: v, memberId: v, arrive: null, leave: null });
+    added++;
+  }
+  if (!added) return;
+  await attendeesChanged(s, state, app, before);
+}
+
+async function askGuest(s) {
+  const raw = await promptText({ title: '게스트 이름 (끝에 G가 자동으로 붙어요)', placeholder: '예: 김민수' });
+  if (!raw) return null;
+  const name = guestDisplayName(raw);
+  if (s.attendees.some((a) => !a.memberId && a.guestName === name)) { toast(`${name}은 이미 있어요`); return null; }
+  const grade = await pickOption({ title: `${name} · 실력`, columns: 3, options: [{ value: 'A', label: '상' }, { value: 'B', label: '중' }, { value: 'C', label: '하' }] });
+  if (!grade) return null;
+  const gender = await pickOption({ title: `${name} · 성별`, columns: 2, options: [{ value: 'M', label: '남' }, { value: 'F', label: '여' }] });
+  if (!gender) return null;
+  return { pid: uid('g'), memberId: null, guestName: name, guestGrade: grade, guestGender: gender, arrive: null, leave: null };
+}
+
+async function attendeeMenu(s, a, state, app, nameOf) {
+  const v = await pickOption({ title: nameOf(a.pid), columns: 2, options: [
+    { value: 'time', label: '늦참·조퇴' }, { value: 'remove', label: '참가자에서 빼기' }] });
+  if (v === 'time') return timeMenu(s, a, state, app, nameOf);
+  if (v === 'remove') {
+    const before = JSON.stringify(s.attendees);
+    s.attendees = s.attendees.filter((x) => x.pid !== a.pid);
+    await attendeesChanged(s, state, app, before);
+  }
+}
+
+async function timeMenu(s, a, state, app, nameOf) {
+  const times = timesOf(s);
+  const kind = await pickOption({ title: `${nameOf(a.pid)} · 늦참·조퇴`, columns: 3, options: [
+    { value: 'arrive', label: '늦참' }, { value: 'leave', label: '조퇴' }, { value: 'clear', label: '시각 지우기', disabled: !a.arrive && !a.leave }] });
+  if (!kind) return;
+  const before = JSON.stringify(s.attendees);
+  if (kind === 'clear') { a.arrive = null; a.leave = null; }
+  else {
+    const t = await pickOption({
+      title: kind === 'arrive' ? '몇 시부터 칠 수 있나요?' : '몇 시에 떠나나요? (그 라운드부터 빠져요)', columns: 6,
+      options: times.slice(1).map((x) => ({ value: x, label: x })) });
+    if (!t) return;
+    a[kind] = t;
+    if (a.arrive && a.leave && a.arrive >= a.leave) { toast('늦참 시각이 조퇴 시각보다 늦어요'); a[kind] = null; return; }
+  }
+  await attendeesChanged(s, state, app, before);
+}
+
+async function attendeesChanged(s, state, app, before) {
+  if (s.rounds.length) {
+    const ok = await confirmDialog('참가자가 바뀌었어요. 점수가 없고 손보지 않은 남은 라운드를 다시 짤까요?', '다시 짜기', '바꾸지 않기');
+    if (!ok) { s.attendees = JSON.parse(before); app.rerender(); return; }
+    runRegenerate(s, state);
+  }
+  await save(s, app);
+}
+
+// ── 대진 만들기 ────────────────────────────────────
+function actionBar(s, state, app) {
+  const enough = s.attendees.length >= 4;
+  const scored = s.rounds.some(hasScore);
+  return h('div', { class: 'panel' },
+    h('div', { class: 'row' },
+      !s.rounds.length ? h('button', { class: 'primary', disabled: !enough, onclick: () => autoGenerate(s, state, app) }, '자동 대진') :
+        h('button', { class: 'primary', onclick: () => reshuffle(s, state, app) }, '다시 섞기'),
+      !s.rounds.length ? h('button', { class: 'secondary', disabled: !enough, onclick: () => blankBracket(s, state, app) }, '빈 대진표(수동)') : null,
+      s.rounds.length ? h('button', { class: 'secondary', onclick: () => shareImage(s, state) }, '이미지 공유') : null,
+      h('div', { class: 'spacer' }),
+      s.rounds.length && !scored ? h('button', { class: 'ghost danger', onclick: async () => { if (await confirmDialog('대진을 모두 지울까요?', '지우기')) { s.rounds = []; s.warnings = []; await save(s, app); } } }, '대진 지우기') : null),
+    s.rounds.length ? h('p', { class: 'muted', style: { margin: '10px 0 0' } }, '이름을 누르면 바꾸거나 맞바꿀 수 있어요. 손보거나 점수가 들어간 라운드는 "다시 섞기"를 해도 그대로예요.') : null,
+    s.warnings?.length ? h('ul', { class: 'warnings' }, s.warnings.map((w) => h('li', {}, w.message))) : null);
+}
+
+function runRegenerate(s, state) {
+  const { players, rankOrder } = playersFor(s, state);
+  snapshotGrades(s, players);
+  const times = timesOf(s);
+  // 새 라운드 틀에 맞춰 기존 라운드를 정리한 뒤 다시 짠다
+  s.rounds = times.map((t, i) => s.rounds[i] ? { ...s.rounds[i], index: i, time: t } : { index: i, time: t, locked: false, matches: [], rest: [] });
+  const out = regenerate(s, players, rankOrder, Date.now() & 0x7fffffff);
+  s.rounds = out.rounds; s.warnings = out.warnings;
+  recomputeRest(s);
+}
+
+async function autoGenerate(s, state, app) {
+  const { players, rankOrder } = playersFor(s, state);
+  snapshotGrades(s, players);
+  const out = generateSchedule({ players, times: timesOf(s), courts: s.courts, mixed: s.mixed, keepRounds: [], rankOrder, seed: Date.now() & 0x7fffffff });
+  s.rounds = out.rounds; s.warnings = out.warnings;
+  state.attOpen = { ...(state.attOpen || {}), [s.id]: false };
+  await save(s, app);
+}
+
+async function reshuffle(s, state, app) {
+  const kept = s.rounds.filter(isKept).length;
+  if (kept === s.rounds.length) { toast('모든 라운드가 손보았거나 점수가 있어서 다시 섞을 라운드가 없어요'); return; }
+  runRegenerate(s, state);
+  await save(s, app);
+  toast(kept ? `고정된 ${kept}개 라운드는 그대로 두고 다시 섞었어요` : '다시 섞었어요');
+}
+
+async function blankBracket(s, state, app) {
+  const all = s.attendees.map((a) => a.pid);
+  const { players } = playersFor(s, state);
+  snapshotGrades(s, players);
+  s.rounds = timesOf(s).map((t, i) => ({ index: i, time: t, locked: false, matches: Array.from({ length: s.courts }, (_, c) => ({ court: c + 1, a: [null, null], b: [null, null], score: null })), rest: [...all] }));
+  s.warnings = [];
+  state.attOpen = { ...(state.attOpen || {}), [s.id]: false };
+  await save(s, app);
+  toast('자리를 눌러 이름을 넣으세요. 비워 둔 라운드는 "다시 섞기"로 자동으로 채울 수 있어요');
+}
+
+async function shareImage(s, state) {
+  try {
+    const mod = await import('./share-image.js');
+    const blob = await mod.renderBracketImage(s, makeNameOf(s, state.members));
+    await mod.shareOrDownload(blob, `${s.date}_테니아대진표.png`);
+  } catch (e) { toast('이미지를 만들지 못했어요: ' + e.message); }
+}
+
+// ── 라운드 · 코트 ──────────────────────────────────
+function checkContext(s, state) {
+  const { players } = playersFor(s, state);
+  return {
+    grades: Object.fromEntries(players.map((p) => [p.pid, p.grade])),
+    genders: Object.fromEntries(players.map((p) => [p.pid, p.gender])),
+    avail: Object.fromEntries(players.map((p) => [p.pid, p.avail])),
+    mixed: s.mixed,
+  };
+}
+
+function restLabel(s, pid, ri, nameOf) {
+  const a = s.attendees.find((x) => x.pid === pid);
+  const t = s.rounds[ri].time;
+  if (a?.arrive && t < a.arrive) return nameOf(pid) + '(늦참)';
+  if (a?.leave && t >= a.leave) return nameOf(pid) + '(조퇴)';
+  return nameOf(pid);
+}
+
+function roundView(s, r, ri, isNow, ctxBase, state, app, nameOf) {
+  const issues = checkRound(r, { ...ctxBase, earlierRounds: s.rounds.filter((_, i) => i !== ri) });
+  const tags = [];
+  if (hasScore(r)) tags.push(h('span', { class: 'tag' }, '점수 고정'));
+  else if (r.locked) tags.push(h('button', { class: 'tag', onclick: async () => { if (await confirmDialog(`${ri + 1}라운드를 다시 "다시 섞기" 대상으로 돌릴까요?`, '돌리기')) { r.locked = false; await save(s, app); } } }, '손봄 ✕'));
+  if (isNow) tags.push(h('span', { class: 'tag warn' }, '지금'));
+  const restPids = r.rest.filter((p) => s.attendees.some((a) => a.pid === p));
+  return h('section', { class: 'round' + (isNow ? ' now' : '') },
+    h('div', { class: 'round-head' }, h('h3', {}, `${ri + 1}라운드`), h('span', { class: 'time' }, r.time), tags),
+    r.matches.length ? h('div', { class: 'courts' }, r.matches.map((m) => courtView(s, r, ri, m, issues.filter((i) => i.court === m.court), state, app, nameOf))) :
+      h('p', { class: 'muted' }, '이 라운드는 인원이 모자라 경기가 없어요'),
+    restPids.length ? h('div', { class: 'rest' }, '휴식: ', h('b', {}, restPids.map((p) => restLabel(s, p, ri, nameOf)).join(', '))) : null);
+}
+
+function gamesIn(s, pid) { return s.rounds.reduce((n, r) => n + r.matches.filter((m) => [...m.a, ...m.b].includes(pid)).length, 0); }
+
+function courtView(s, r, ri, m, issues, state, app, nameOf) {
+  const slot = (team, i) => {
+    const pid = m[team][i];
+    return h('button', { class: 'slot' + (pid ? '' : ' blank'), onclick: () => editSlot(s, r, ri, m, team, i, state, app, nameOf) }, pid ? nameOf(pid) : '+ 이름');
+  };
+  const key = `${s.id}:${ri}:${m.court}`;
+  const open = state.scoreOpen === key;
+  const full = [...m.a, ...m.b].every(Boolean);
+  const labels = [...new Set(issues.filter((i) => !i.block).map((i) => i.label))];
+  return h('div', { class: 'court' },
+    h('div', { class: 'court-head' }, `${m.court}코트`, labels.map((l) => h('span', { class: 'tag warn' }, l))),
+    h('div', { class: 'team' }, slot('a', 0), slot('a', 1)),
+    h('div', { class: 'vs' }, 'VS'),
+    h('div', { class: 'team' }, slot('b', 0), slot('b', 1)),
+    open ? scorePad(s, m, key, state, app, nameOf) :
+      h('button', { class: 'score-btn' + (m.score ? '' : ' none'), disabled: !full, onclick: () => { state.scoreOpen = key; state.scoreDraft = m.score ? { ...m.score } : { a: null, b: null }; state.scoreMsg = ''; app.keepScroll = true; app.rerender(); } },
+        m.score ? `${m.score.a} : ${m.score.b}` : '점수 입력'));
+}
+
+function scorePad(s, m, key, state, app, nameOf) {
+  const d = state.scoreDraft;
+  const pick = async (team, n) => {
+    d[team] = n;
+    state.scoreMsg = '';
+    if (d.a != null && d.b != null) {
+      const v = validateScore(d.a, d.b);
+      if (v.ok) { m.score = { a: d.a, b: d.b }; state.scoreOpen = null; await save(s, app); return; }
+      state.scoreMsg = v.message;
+    }
+    app.keepScroll = true; app.rerender();
+  };
+  const row = (team) => h('div', {},
+    h('div', { class: 'lbl' }, m[team].map(nameOf).join('·')),
+    h('div', { class: 'nums' }, [0, 1, 2, 3, 4, 5, 6].map((n) => h('button', { class: d[team] === n ? 'on' : '', onclick: () => pick(team, n) }, n))));
+  return h('div', { class: 'score-pad' }, row('a'), row('b'),
+    state.scoreMsg ? h('div', { class: 'msg' }, state.scoreMsg) : null,
+    h('div', { class: 'row end' },
+      m.score ? h('button', { class: 'ghost danger', onclick: async () => { if (await confirmDialog('이 경기 점수를 지울까요?', '지우기')) { m.score = null; state.scoreOpen = null; await save(s, app); } } }, '점수 지우기') : null,
+      h('button', { class: 'ghost', onclick: () => { state.scoreOpen = null; app.keepScroll = true; app.rerender(); } }, '닫기')));
+}
+
+async function editSlot(s, r, ri, m, team, i, state, app, nameOf) {
+  if (m.score && !(await confirmDialog('점수가 있는 경기예요. 이름을 바꿀까요? (점수는 그대로 둬요)', '바꾸기'))) return;
+  const current = m[team][i];
+  const times = timesOf(s);
+  const where = new Map();
+  r.matches.forEach((mm) => ['a', 'b'].forEach((t) => mm[t].forEach((p, j) => { if (p) where.set(p, { mm, t, j }); })));
+  const free = [], elsewhere = [], away = [];
+  for (const a of s.attendees) {
+    if (a.pid === current) continue;
+    const avail = availableRounds(a, times)[ri];
+    const games = `${gamesIn(s, a.pid)}경기`;
+    if (!avail) away.push({ pid: a.pid, name: nameOf(a.pid), note: a.arrive && times[ri] < a.arrive ? '늦참' : '조퇴', disabled: true });
+    else if (where.has(a.pid)) elsewhere.push({ pid: a.pid, name: nameOf(a.pid), note: `${where.get(a.pid).mm.court}코트 · ${games}` });
+    else free.push({ pid: a.pid, name: nameOf(a.pid), note: games });
+  }
+  const v = await pickName({
+    title: `${ri + 1}라운드 ${m.court}코트 · ${current ? nameOf(current) + ' 자리' : '빈 자리'}`,
+    groups: [
+      { label: '이 라운드에 비어 있는 사람', items: free },
+      { label: '이미 다른 코트에 있는 사람 (누르면 자리를 맞바꿔요)', items: elsewhere },
+      { label: '이 시간에 없는 사람', items: away },
+    ],
+    extra: current ? [{ label: '자리 비우기', value: '__clear' }] : [],
+  });
+  if (!v) return;
+  if (v === '__clear') m[team][i] = null;
+  else if (where.has(v)) { const w = where.get(v); w.mm[w.t][w.j] = current; m[team][i] = v; }
+  else m[team][i] = v;
+  r.locked = true;
+  recomputeRest(s);
+  await save(s, app);
+}
