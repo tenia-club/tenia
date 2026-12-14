@@ -5,7 +5,7 @@ const FILES = [
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
   'js/store.js',
   'js/core/time.js', 'js/core/rng.js', 'js/core/score.js', 'js/core/stats.js', 'js/core/ranking.js',
-  'js/core/partners.js', 'js/core/schedule.js', 'js/core/session-ops.js', 'js/core/pin.js',
+  'js/core/partners.js', 'js/core/schedule.js', 'js/core/session-ops.js', 'js/core/roster.js', 'js/core/pin.js',
   'js/ui/app.js', 'js/ui/picker.js', 'js/ui/util.js', 'js/ui/tab-members.js', 'js/ui/tab-records.js',
   'js/ui/tab-bracket.js', 'js/ui/tab-partners.js', 'js/ui/share-image.js',
 ];

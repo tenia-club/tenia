@@ -6,10 +6,12 @@ import { generateSchedule, regenerate, checkRound } from '../core/schedule.js';
 import { validateScore } from '../core/score.js';
 import { cumulativeStats } from '../core/stats.js';
 import { rankMembers, gradesFromRanking } from '../core/ranking.js';
+import { guestRoster, memberStatus } from '../core/roster.js';
 import { DEFAULT_CELLS, newSession, pickCurrentSession, applySlotPick, remapRounds, setAttendeeTime } from '../core/session-ops.js';
 
 // ── 모임(세션) ─────────────────────────────────────
-const currentSession = (state) => pickCurrentSession(state, nextSaturday(new Date()));
+// 성별을 쓰지 않으므로 혼복은 늘 꺼 둔다
+const currentSession = (state) => { const s = pickCurrentSession(state, nextSaturday(new Date())); s.mixed = false; return s; };
 
 const timesOf = (s) => roundTimes(s.start, s.end, s.slotMin);
 const hasScore = (r) => r.matches.some((m) => m.score);
@@ -29,7 +31,7 @@ function playersFor(session, state) {
   const players = session.attendees.map((a) => {
     const m = a.memberId ? byId.get(a.memberId) : null;
     const grade = session.grades[a.pid] || (m ? grades[m.id] || 'B' : a.guestGrade || 'B');
-    return { pid: a.pid, grade, gender: m ? m.gender : a.guestGender || 'M', avail: availableRounds(a, times) };
+    return { pid: a.pid, grade, gender: 'M', avail: availableRounds(a, times) };
   });
   const rankOrder = [...order.filter((id) => session.attendees.some((a) => a.pid === id)), ...session.attendees.filter((a) => !a.memberId).map((a) => a.pid)];
   return { players, rankOrder };
@@ -99,8 +101,6 @@ function meetingBar(s, state, app) {
         h('button', { class: 'chip', onclick: async () => { const v = await pickOption({ title: '시작 시각', columns: 6, options: timeOptions(6, 21).map((t) => ({ value: t, label: t })) }); if (v && v !== s.start) changeStructure({ start: v }); } }, s.start),
         '–',
         h('button', { class: 'chip', onclick: async () => { const v = await pickOption({ title: '끝 시각', columns: 6, options: timeOptions(7, 23).map((t) => ({ value: t, label: t })) }); if (v && v !== s.end) changeStructure({ end: v }); } }, s.end)),
-      h('div', { class: 'field' }, h('label', {}, '혼복'),
-        h('button', { class: 'chip' + (s.mixed ? ' on' : ''), onclick: () => changeStructure({ mixed: !s.mixed }) }, s.mixed ? '혼복 켜짐' : '꺼짐')),
       h('span', { class: 'muted' }, times.length ? `${times.length}라운드 · 30분씩` : '시간을 다시 골라 주세요')));
 }
 
@@ -153,13 +153,26 @@ async function addAttendees(s, state, app) {
   for (;;) {
     const taken = new Set(s.attendees.map((a) => a.memberId).filter(Boolean));
     const members = state.members.filter((m) => m.active !== false).sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+    const item = (m) => ({ pid: m.id, name: m.name, disabled: taken.has(m.id), note: taken.has(m.id) ? '이미 있음' : '' });
+    const regular = members.filter((m) => memberStatus(m) === 'regular'), paused = members.filter((m) => memberStatus(m) === 'paused');
+    const guestsToday = new Set(s.attendees.filter((a) => !a.memberId).map((a) => a.guestName));
+    const pastGuests = guestRoster(state.sessions.filter((x) => x.id !== s.id));
     const v = await pickName({
       title: `오늘 참가자 고르기 (${s.attendees.length}명)` + (added ? ` · 방금 ${added}명 추가` : ''),
-      groups: [{ label: '회원', items: members.map((m) => ({ pid: m.id, name: m.name, disabled: taken.has(m.id), note: taken.has(m.id) ? '이미 있음' : '' })) }],
-      extra: [{ label: '+ 게스트', value: '__guest' }, { label: '다 골랐어요', value: '__done' }],
+      groups: [
+        { label: '정회원', items: regular.map(item) },
+        ...(paused.length ? [{ label: '휴회회원', items: paused.map(item) }] : []),
+        ...(pastGuests.length ? [{ label: '전에 온 게스트', items: pastGuests.map((g) => ({ pid: 'guest:' + g.name, name: g.name, disabled: guestsToday.has(g.name), note: guestsToday.has(g.name) ? '이미 있음' : `${g.visits}번 방문` })) }] : []),
+      ],
+      extra: [{ label: '+ 새 게스트', value: '__guest' }, { label: '다 골랐어요', value: '__done' }],
     });
     if (!v || v === '__done') break;
-    if (v === '__guest') { const g = await askGuest(s); if (g) { s.attendees.push(g); added++; } continue; }
+    if (v === '__guest') { const g = await askGuest(s, state); if (g) { s.attendees.push(g); added++; } continue; }
+    if (v.startsWith('guest:')) {
+      const g = pastGuests.find((x) => x.name === v.slice(6));
+      s.attendees.push({ pid: uid('g'), memberId: null, guestName: g.name, guestGrade: g.grade, arrive: null, leave: null });
+      added++; continue;
+    }
     s.attendees.push({ pid: v, memberId: v, arrive: null, leave: null });
     added++;
   }
@@ -167,16 +180,16 @@ async function addAttendees(s, state, app) {
   await attendeesChanged(s, state, app, before);
 }
 
-async function askGuest(s) {
+async function askGuest(s, state) {
   const raw = await promptText({ title: '게스트 이름 (끝에 G가 자동으로 붙어요)', placeholder: '예: 김민수' });
   if (!raw) return null;
   const name = guestDisplayName(raw);
   if (s.attendees.some((a) => !a.memberId && a.guestName === name)) { toast(`${name}은 이미 있어요`); return null; }
-  const grade = await pickOption({ title: `${name} · 실력`, columns: 3, options: [{ value: 'A', label: '상' }, { value: 'B', label: '중' }, { value: 'C', label: '하' }] });
+  // 전에 온 게스트면 지난번 실력을 그대로 쓴다
+  const past = guestRoster(state.sessions).find((g) => g.name === name);
+  const grade = past ? past.grade : await pickOption({ title: `${name} · 실력`, columns: 3, options: [{ value: 'A', label: '상' }, { value: 'B', label: '중' }, { value: 'C', label: '하' }] });
   if (!grade) return null;
-  const gender = await pickOption({ title: `${name} · 성별`, columns: 2, options: [{ value: 'M', label: '남' }, { value: 'F', label: '여' }] });
-  if (!gender) return null;
-  return { pid: uid('g'), memberId: null, guestName: name, guestGrade: grade, guestGender: gender, arrive: null, leave: null };
+  return { pid: uid('g'), memberId: null, guestName: name, guestGrade: grade, arrive: null, leave: null };
 }
 
 async function attendeeMenu(s, a, state, app, nameOf) {

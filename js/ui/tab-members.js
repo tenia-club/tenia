@@ -1,5 +1,6 @@
 // 탭 1 · 회원명단·순위 (4자리 암호)
-import { h, pct, uid } from './util.js';
+import { h, pct, uid, dateLabel } from './util.js';
+import { guestRoster, memberStatus, STATUS_LABEL } from '../core/roster.js';
 import { pickOption, confirmDialog, promptText, toast } from './picker.js';
 import { hashPin, isValidPin } from '../core/pin.js';
 import { cumulativeStats } from '../core/stats.js';
@@ -54,35 +55,40 @@ async function renderPin(root, state, app) {
 }
 
 // ── 회원명단 ──────────────────────────────────────
+const STATUS_ORDER = { regular: 0, paused: 1, left: 2 };
+
 function renderList(root, state, app) {
-  const members = [...state.members].sort((a, b) => (b.active !== false) - (a.active !== false) || a.name.localeCompare(b.name, 'ko'));
-  const active = members.filter((m) => m.active !== false).length;
+  const members = [...state.members].sort((a, b) => STATUS_ORDER[memberStatus(a)] - STATUS_ORDER[memberStatus(b)] || a.name.localeCompare(b.name, 'ko'));
+  const count = (k) => members.filter((m) => memberStatus(m) === k).length;
+  const guests = guestRoster(state.sessions);
   root.append(h('div', { class: 'panel' },
-    h('div', { class: 'panel-head' }, h('h2', {}, `회원명단 · ${active}명`), h('div', { class: 'spacer' }),
+    h('div', { class: 'panel-head' }, h('h2', {}, `회원명단 · 정회원 ${count('regular')}명` + (count('paused') ? ` · 휴회회원 ${count('paused')}명` : '')), h('div', { class: 'spacer' }),
       h('button', { class: 'secondary', onclick: () => addMany(state, app) }, '여러 명 추가'),
       h('button', { class: 'primary', onclick: () => addOne(state, app) }, '+ 회원 추가')),
     members.length === 0 ? h('p', { class: 'empty' }, '아직 회원이 없어요. "+ 회원 추가"를 눌러 시작하세요.') :
     h('table', { class: 'list' },
-      h('thead', {}, h('tr', {}, h('th', {}, '이름'), h('th', {}, '성별'), h('th', {}, '연락처'), h('th', {}, '상태'), h('th', {}, ''))),
-      h('tbody', {}, members.map((m) => h('tr', { class: m.active === false ? 'dim' : '' },
+      h('thead', {}, h('tr', {}, h('th', {}, '이름'), h('th', {}, '연락처'), h('th', {}, '상태'), h('th', {}, ''))),
+      h('tbody', {}, members.map((m) => { const st = memberStatus(m); return h('tr', { class: st === 'left' ? 'dim' : '' },
         h('td', {}, h('b', {}, m.name)),
-        h('td', {}, m.gender === 'F' ? '여' : '남'),
         h('td', {}, m.phone || '-'),
-        h('td', {}, m.active === false ? '탈퇴' : '활동'),
-        h('td', { class: 'num' }, h('button', { class: 'chip', onclick: () => editMember(m, state, app) }, '수정'))))))));
-}
-
-async function askGender(title) {
-  return pickOption({ title, columns: 2, options: [{ value: 'M', label: '남' }, { value: 'F', label: '여' }] });
+        h('td', {}, h('span', { class: 'tag status-' + st }, STATUS_LABEL[st])),
+        h('td', { class: 'num' }, h('button', { class: 'chip', onclick: () => editMember(m, state, app) }, '수정'))); })))),
+  h('div', { class: 'panel' },
+    h('div', { class: 'panel-head' }, h('h2', {}, `게스트 · ${guests.length}명`), h('span', { class: 'muted' }, '대진표의 오늘 참가자에 게스트를 넣으면 여기에 자동으로 올라와요')),
+    guests.length === 0 ? h('p', { class: 'empty' }, '아직 다녀간 게스트가 없어요') :
+    h('table', { class: 'list' },
+      h('thead', {}, h('tr', {}, h('th', {}, '이름'), h('th', { class: 'num' }, '방문 횟수'), h('th', { class: 'num' }, '마지막 방문'))),
+      h('tbody', {}, guests.map((g) => h('tr', {},
+        h('td', {}, h('b', {}, g.name)),
+        h('td', { class: 'num' }, `${g.visits}번`),
+        h('td', { class: 'num' }, dateLabel(g.lastDate))))))));
 }
 
 async function addOne(state, app) {
   const name = await promptText({ title: '회원 이름', placeholder: '예: 김민수' });
   if (!name) return;
   if (state.members.some((m) => m.name === name) && !(await confirmDialog(`"${name}" 같은 이름이 이미 있어요. 그래도 추가할까요?`, '추가'))) return;
-  const gender = await askGender(`${name} · 성별`);
-  if (!gender) return;
-  await app.saveMember({ id: uid('m'), name, gender, phone: '', manualRank: null, active: true });
+  await app.saveMember({ id: uid('m'), name, phone: '', manualRank: null, active: true, status: 'regular' });
   toast(`${name} 님을 추가했어요`);
   app.rerender();
 }
@@ -91,9 +97,7 @@ async function addMany(state, app) {
   const text = await promptText({ title: '이름을 쉼표나 띄어쓰기로 구분해 넣어 주세요', placeholder: '김민수, 이지은, 박서준' });
   if (!text) return;
   const names = [...new Set(text.split(/[,\s]+/).map((x) => x.trim()).filter(Boolean))];
-  const gender = await pickOption({ title: `${names.length}명 · 성별(나중에 한 명씩 바꿀 수 있어요)`, columns: 2, options: [{ value: 'M', label: '모두 남' }, { value: 'F', label: '모두 여' }] });
-  if (!gender) return;
-  for (const name of names) await state.store.putMember({ id: uid('m'), name, gender, phone: '', manualRank: null, active: true });
+  for (const name of names) await state.store.putMember({ id: uid('m'), name, phone: '', manualRank: null, active: true, status: 'regular' });
   await app.refresh();
   const dup = names.filter((n) => state.members.filter((m) => m.name === n).length > 1);
   toast(`${names.length}명을 추가했어요` + (dup.length ? ` · 같은 이름 주의: ${dup.join(', ')}` : ''));
@@ -101,17 +105,18 @@ async function addMany(state, app) {
 }
 
 async function editMember(m, state, app) {
-  const act = await pickOption({ title: m.name, columns: 2, options: [
-    { value: 'name', label: '이름 바꾸기' }, { value: 'gender', label: '성별 바꾸기' },
-    { value: 'phone', label: '연락처' }, { value: 'active', label: m.active === false ? '다시 활동' : '탈퇴 처리' }] });
+  const act = await pickOption({ title: m.name, columns: 3, options: [
+    { value: 'name', label: '이름 바꾸기' }, { value: 'phone', label: '연락처' }, { value: 'status', label: '상태 바꾸기' }] });
   if (!act) return;
   const next = { ...m };
   if (act === 'name') { const v = await promptText({ title: '새 이름', value: m.name }); if (!v) return; next.name = v; }
-  if (act === 'gender') { const v = await askGender(`${m.name} · 성별`); if (!v) return; next.gender = v; }
   if (act === 'phone') { const v = await promptText({ title: '연락처', value: m.phone }); if (v == null) return; next.phone = v; }
-  if (act === 'active') {
-    if (m.active !== false && !(await confirmDialog(`${m.name} 님을 탈퇴 처리할까요? 지난 기록은 남아요.`, '탈퇴 처리'))) return;
-    next.active = m.active === false;
+  if (act === 'status') {
+    const cur = memberStatus(m);
+    const v = await pickOption({ title: `${m.name} · 상태`, columns: 3, options: ['regular', 'paused', 'left'].map((k) => ({ value: k, label: STATUS_LABEL[k], primary: k === cur })) });
+    if (!v || v === cur) return;
+    if (v === 'left' && !(await confirmDialog(`${m.name} 님을 탈퇴 처리할까요? 지난 기록은 남아요.`, '탈퇴 처리'))) return;
+    next.status = v; next.active = v !== 'left';
   }
   await app.saveMember(next);
   app.rerender();
