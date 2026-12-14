@@ -6,26 +6,10 @@ import { generateSchedule, regenerate, checkRound } from '../core/schedule.js';
 import { validateScore } from '../core/score.js';
 import { cumulativeStats } from '../core/stats.js';
 import { rankMembers, gradesFromRanking } from '../core/ranking.js';
-
-const DEFAULT_CELLS = 25;
+import { DEFAULT_CELLS, newSession, pickCurrentSession, applySlotPick, remapRounds, setAttendeeTime } from '../core/session-ops.js';
 
 // ── 모임(세션) ─────────────────────────────────────
-function newSession(date, sessions) {
-  let id = 's_' + date, n = 2;
-  while (sessions.some((s) => s.id === id)) id = `s_${date}_${n++}`;
-  return { id, date, courts: 3, start: '13:00', end: '16:00', slotMin: 30, mixed: false, attendees: [], grades: {}, rounds: [], warnings: [], cellCount: DEFAULT_CELLS };
-}
-
-function currentSession(state) {
-  let s = state.sessions.find((x) => x.id === state.sessionId);
-  if (!s) {
-    const target = nextSaturday(new Date());
-    s = state.sessions.find((x) => x.date === target) || state.draft;
-    if (!s || s.date !== target) s = state.draft = newSession(target, state.sessions);
-    state.sessionId = s.id;
-  }
-  return s;
-}
+const currentSession = (state) => pickCurrentSession(state, nextSaturday(new Date()));
 
 const timesOf = (s) => roundTimes(s.start, s.end, s.slotMin);
 const hasScore = (r) => r.matches.some((m) => m.score);
@@ -95,12 +79,11 @@ function meetingBar(s, state, app) {
     const next = { ...s, ...patch };
     const newTimes = timesOf(next);
     if (s.rounds.length) {
-      const lost = s.rounds.filter((r, i) => i >= newTimes.length && hasScore(r));
-      if (lost.length) { toast('점수가 들어간 라운드가 없어지게 돼서 바꿀 수 없어요'); return; }
+      const mapped = remapRounds(s.rounds, newTimes);
+      if (mapped.error) { toast(mapped.error); return; }
       if (!(await confirmDialog('모임 설정이 바뀌면 점수가 없고 손보지 않은 라운드를 다시 짜요. 계속할까요?', '다시 짜기'))) return;
       Object.assign(s, patch);
-      s.rounds = s.rounds.filter((_, i) => i < newTimes.length).map((r, i) => ({ ...r, time: newTimes[i] }));
-      while (s.rounds.length < newTimes.length) s.rounds.push({ index: s.rounds.length, time: newTimes[s.rounds.length], locked: false, matches: [], rest: [] });
+      s.rounds = mapped.rounds;
       runRegenerate(s, state);
     } else Object.assign(s, patch);
     await save(s, app);
@@ -219,8 +202,8 @@ async function timeMenu(s, a, state, app, nameOf) {
       title: kind === 'arrive' ? '몇 시부터 칠 수 있나요?' : '몇 시에 떠나나요? (그 라운드부터 빠져요)', columns: 6,
       options: times.slice(1).map((x) => ({ value: x, label: x })) });
     if (!t) return;
-    a[kind] = t;
-    if (a.arrive && a.leave && a.arrive >= a.leave) { toast('늦참 시각이 조퇴 시각보다 늦어요'); a[kind] = null; return; }
+    const r = setAttendeeTime(a, kind, t);
+    if (r.error) { toast(r.error); return; }
   }
   await attendeesChanged(s, state, app, before);
 }
@@ -254,9 +237,11 @@ function runRegenerate(s, state) {
   const { players, rankOrder } = playersFor(s, state);
   snapshotGrades(s, players);
   const times = timesOf(s);
-  // 새 라운드 틀에 맞춰 기존 라운드를 정리한 뒤 다시 짠다
-  s.rounds = times.map((t, i) => s.rounds[i] ? { ...s.rounds[i], index: i, time: t } : { index: i, time: t, locked: false, matches: [], rest: [] });
-  const out = regenerate(s, players, rankOrder, Date.now() & 0x7fffffff);
+  // 새 라운드 틀(시각 기준)에 맞춰 정리한 뒤 다시 짠다. 오늘 모임이면 이미 치렀거나 치르는 중인 라운드는 그대로
+  const mapped = remapRounds(s.rounds, times);
+  if (!mapped.error) s.rounds = mapped.rounds;
+  const keepThrough = s.date === todayISO() ? currentRoundIndex(times, new Date(), s.slotMin) : -1;
+  const out = regenerate(s, players, rankOrder, Date.now() & 0x7fffffff, { keepThrough });
   s.rounds = out.rounds; s.warnings = out.warnings;
   recomputeRest(s);
 }
@@ -341,8 +326,9 @@ function courtView(s, r, ri, m, issues, state, app, nameOf) {
   const open = state.scoreOpen === key;
   const full = [...m.a, ...m.b].every(Boolean);
   const labels = [...new Set(issues.filter((i) => !i.block).map((i) => i.label))];
+  const blocks = [...new Set(issues.filter((i) => i.block).map((i) => i.label))];
   return h('div', { class: 'court' },
-    h('div', { class: 'court-head' }, `${m.court}코트`, labels.map((l) => h('span', { class: 'tag warn' }, l))),
+    h('div', { class: 'court-head' }, `${m.court}코트`, blocks.map((l) => h('span', { class: 'tag bad' }, l)), labels.map((l) => h('span', { class: 'tag warn' }, l))),
     h('div', { class: 'team' }, slot('a', 0), slot('a', 1)),
     h('div', { class: 'vs' }, 'VS'),
     h('div', { class: 'team' }, slot('b', 0), slot('b', 1)),
@@ -398,10 +384,9 @@ async function editSlot(s, r, ri, m, team, i, state, app, nameOf) {
     extra: current ? [{ label: '자리 비우기', value: '__clear' }] : [],
   });
   if (!v) return;
-  if (v === '__clear') m[team][i] = null;
-  else if (where.has(v)) { const w = where.get(v); w.mm[w.t][w.j] = current; m[team][i] = v; }
-  else m[team][i] = v;
-  r.locked = true;
+  const out = applySlotPick(r, m.court, team, i, v);
+  if (out.touchedScored && !(await confirmDialog(`${nameOf(v)} 님이 있던 경기에는 점수가 있어요. 맞바꾸면 그 점수가 다른 사람 기록이 돼요. 계속할까요?`, '맞바꾸기'))) return;
+  s.rounds[ri] = out.round;
   recomputeRest(s);
   await save(s, app);
 }

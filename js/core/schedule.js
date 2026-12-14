@@ -208,11 +208,13 @@ export function generateSchedule(input) {
 }
 
 // 점수가 있거나 손본(locked) 라운드는 그대로 두고 나머지만 다시 짠다
-export function regenerate(session, players, rankOrder, seed) {
+// opts.keepThrough: 이 번호까지의 라운드(이미 치렀거나 치르는 중)는 그대로 둔다
+export function regenerate(session, players, rankOrder, seed, opts = {}) {
   const times = session.rounds.map((r) => r.time);
   const ids = players.map((p) => p.pid);
+  const through = opts.keepThrough ?? -1;
   const keepRounds = session.rounds
-    .filter((r) => r.locked || r.matches.some((m) => m.score))
+    .filter((r, i) => r.locked || r.matches.some((m) => m.score) || (i <= through && r.matches.length))
     .map((r) => {
       const playing = r.matches.flatMap((m) => [...m.a, ...m.b]);
       return { ...r, rest: ids.filter((p) => !playing.includes(p)) };
@@ -232,7 +234,8 @@ export function checkRound(round, ctx) {
       if (!pid) continue;
       if (seen.has(pid)) issues.push({ court: m.court, code: 'DUPLICATE', block: true, label: '같은 사람이 두 번 들어감' });
       seen.add(pid);
-      if (ctx.avail[pid] && ctx.avail[pid][round.index] === false) issues.push({ court: m.court, code: 'UNAVAILABLE', block: true, label: '이 시간에 없는 사람' });
+      if (!ctx.avail[pid]) issues.push({ court: m.court, code: 'NOT_ATTENDING', block: true, label: '참가자 명단에 없는 사람' });
+      else if (ctx.avail[pid][round.index] === false) issues.push({ court: m.court, code: 'UNAVAILABLE', block: true, label: '이 시간에 없는 사람' });
     }
     const full = (t) => t[0] && t[1];
     if (!full(m.a) || !full(m.b)) continue;

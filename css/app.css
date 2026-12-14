@@ -106,6 +106,7 @@ table.list tr.dim td { color: var(--muted); }
 .round-head .time { font-variant-numeric: tabular-nums; color: var(--muted); font-weight: 600; }
 .tag { font-size: 12px; padding: 3px 8px; border-radius: 999px; background: var(--green-soft); color: var(--green); font-weight: 700; }
 .tag.warn { background: var(--warn-bg); color: var(--warn); }
+.tag.bad { background: #fde8e6; color: #b3261e; }
 .courts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
 .court { border-radius: 12px; background: #f8faf6; border: 1px solid #e3ebe5; padding: 8px 10px; display: flex; flex-direction: column; gap: 5px; }
 .court-head { display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 700; color: var(--green); }

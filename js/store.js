@@ -45,11 +45,19 @@ export async function openStore(dbName = 'tenia') {
       if (!data || !Array.isArray(data.members) || !Array.isArray(data.sessions) || typeof data.schemaVersion !== 'number') throw new Error('테니아대진표 백업 파일이 아니에요');
       if (data.schemaVersion > SCHEMA_VERSION) throw new Error('더 새 버전 앱에서 만든 백업이에요');
       data = migrate(data, data.schemaVersion);
+      const badMember = data.members.some((m) => !m || typeof m.id !== 'string' || typeof m.name !== 'string');
+      const badSession = data.sessions.some((s) => !s || typeof s.id !== 'string' || typeof s.date !== 'string' || !Array.isArray(s.attendees) || !Array.isArray(s.rounds));
+      if (badMember || badSession) throw new Error('백업 파일 내용이 손상됐어요. 기존 기록은 그대로 뒀어요');
       const tx = db.transaction(STORES, 'readwrite');
-      STORES.forEach((n) => tx.objectStore(n).clear());
-      data.members.forEach((m) => tx.objectStore('members').put(m));
-      data.sessions.forEach((s) => tx.objectStore('sessions').put(s));
-      Object.entries(data.settings || {}).forEach(([k, v]) => tx.objectStore('settings').put(v, k));
+      try {
+        STORES.forEach((n) => tx.objectStore(n).clear());
+        data.members.forEach((m) => tx.objectStore('members').put(m));
+        data.sessions.forEach((s) => tx.objectStore('sessions').put(s));
+        Object.entries(data.settings || {}).forEach(([k, v]) => tx.objectStore('settings').put(v, k));
+      } catch (e) {
+        try { tx.abort(); } catch {}
+        throw new Error('백업을 불러오지 못했어요. 기존 기록은 그대로 뒀어요');
+      }
       await done(tx);
     },
     close: () => db.close(),
