@@ -1,0 +1,15 @@
+import { test, eq, ok } from './harness.js';
+import { roundTimes, availableRounds, nextSaturday, currentRoundIndex } from '../js/core/time.js';
+import { makeRng } from '../js/core/rng.js';
+const T6 = ['13:00','13:30','14:00','14:30','15:00','15:30'];
+test('기본 6라운드', () => eq(roundTimes('13:00','16:00',30), T6));
+test('최대 24라운드', () => eq(roundTimes('09:00','21:00',30).length, 24));
+test('24 초과는 24에서 자름', () => eq(roundTimes('06:00','23:00',30).length, 24));
+test('늦참 14:00 → 3라운드부터', () => eq(availableRounds({arrive:'14:00',leave:null}, T6), [false,false,true,true,true,true]));
+test('조퇴 15:00 → 4라운드까지', () => eq(availableRounds({arrive:null,leave:'15:00'}, T6), [true,true,true,true,false,false]));
+test('다음 토요일(월요일 기준)', () => eq(nextSaturday(new Date('2026-12-14T10:00')), '2026-12-19'));
+test('토요일 당일은 그날', () => eq(nextSaturday(new Date('2026-12-19T08:00')), '2026-12-19'));
+test('현재 라운드', () => eq(currentRoundIndex(T6, new Date('2026-12-19T14:10'), 30), 2));
+test('시작 전 -1, 종료 후 길이', () => { eq(currentRoundIndex(T6, new Date('2026-12-19T12:00'), 30), -1); eq(currentRoundIndex(T6, new Date('2026-12-19T16:10'), 30), 6); });
+test('같은 시드 같은 난수', () => eq(makeRng(7)(), makeRng(7)()));
+test('난수 범위 0 이상 1 미만', () => { const r = makeRng(1); for (let i=0;i<1000;i++){ const x=r(); ok(x>=0&&x<1); } });
