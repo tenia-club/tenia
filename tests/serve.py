@@ -1,6 +1,8 @@
 # 개발용 서버: 정적 파일 + 테스트 결과 받기(POST /__results)
 import http.server, sys, os
-OUT = os.path.join(os.path.dirname(__file__), '..', '.superpowers', 'last-test-results.txt')
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+os.chdir(ROOT)
+OUT = os.path.join(ROOT, '.superpowers', 'last-test-results.txt')
 class H(http.server.SimpleHTTPRequestHandler):
     def do_POST(self):
         if self.path != '/__results':

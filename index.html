@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#164e34">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="테니아대진표">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="css/app.css">
+<title>테니아대진표</title>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><img src="icons/icon-192.png" alt=""><span>테니아클럽</span></div>
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-tab="1">회원·순위</button>
+    <button role="tab" data-tab="2">주별 기록</button>
+    <button role="tab" data-tab="3">대진표</button>
+    <button role="tab" data-tab="4">파트너 궁합</button>
+  </nav>
+</header>
+<div id="update-banner" class="banner" hidden>새 버전이 있어요 <button id="update-apply">지금 적용</button></div>
+<main id="view"></main>
+<div id="overlay-root"></div>
+<script type="module" src="js/ui/app.js"></script>
+</body>
+</html>
