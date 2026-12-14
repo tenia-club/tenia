@@ -44,7 +44,7 @@ function shuffle(arr, rng) {
 function arrangeRound(chosen, k, mixedCourts, ctx, rng, fixedGroup) {
   const groups = [];
   let pool = [...chosen];
-  if (fixedGroup) { groups.push({ four: [...fixedGroup], fixed: true, mixed: false }); pool = pool.filter((p) => !fixedGroup.includes(p)); }
+  if (fixedGroup) { const nm = fixedGroup.filter((p) => ctx.gender[p] === 'M').length; groups.push({ four: [...fixedGroup], fixed: true, mixed: ctx.mixedMode && nm === 2 }); pool = pool.filter((p) => !fixedGroup.includes(p)); }
   const men = shuffle(pool.filter((p) => ctx.gender[p] === 'M'), rng);
   const women = shuffle(pool.filter((p) => ctx.gender[p] !== 'M'), rng);
   const startMixed = groups.length;
@@ -87,7 +87,7 @@ function recordRound(round, ctx, games) {
 function attempt(input, seed) {
   const { players, times, courts, mixed, keepRounds = [], topGroup = null, topRound = -1 } = input;
   const rng = makeRng(seed);
-  const ctx = { pts: {}, grade: {}, gender: {}, partner: new Map(), opp: new Map() };
+  const ctx = { pts: {}, grade: {}, gender: {}, partner: new Map(), opp: new Map(), mixedMode: !!mixed };
   for (const p of players) { ctx.pts[p.pid] = GRADE_POINTS[p.grade] || 2; ctx.grade[p.pid] = p.grade; ctx.gender[p.pid] = p.gender; }
   const keep = new Map(keepRounds.map((r) => [r.index, r]));
   const games = {}, expected = {};
@@ -165,7 +165,38 @@ function warningsFor(best, input) {
   return w;
 }
 
+const GRADE_ORDER = { A: 0, B: 1, C: 2 };
+
+// 상급자 4명: 등급 높은 순(A → B), 같은 등급은 순위 순서. A+B가 4명 미만이면 null
+// 혼복이면 남 상위 2명 + 여 상위 2명으로 혼복 경기를 만든다(안 되면 일반 방식)
+export function topFour(players, rankOrder, mixed = false) {
+  const idx = (pid) => { const i = rankOrder.indexOf(pid); return i < 0 ? 1e9 : i; };
+  const cand = players.filter((p) => p.grade === 'A' || p.grade === 'B')
+    .sort((x, y) => GRADE_ORDER[x.grade] - GRADE_ORDER[y.grade] || idx(x.pid) - idx(y.pid));
+  if (mixed) {
+    const men = cand.filter((p) => p.gender === 'M'), women = cand.filter((p) => p.gender !== 'M');
+    if (men.length >= 2 && women.length >= 2) return [men[0], men[1], women[0], women[1]].map((p) => p.pid);
+  }
+  return cand.length < 4 ? null : cand.slice(0, 4).map((p) => p.pid);
+}
+
+const sameSet = (x, y) => x.length === y.length && x.every((v) => y.includes(v));
+
 export function generateSchedule(input) {
+  input = { ...input };
+  const four = input.rankOrder ? topFour(input.players, input.rankOrder, input.mixed) : null;
+  const keepIdx = new Set((input.keepRounds || []).map((r) => r.index));
+  const topWarn = [];
+  if (input.rankOrder) {
+    const already = four && (input.keepRounds || []).some((r) => r.matches.some((m) => sameSet([...m.a, ...m.b], four)));
+    if (!four) topWarn.push({ code: 'TOP_GAME_IMPOSSIBLE', message: '상급자 4명이 모이지 않아 상급자 경기를 넣지 못했어요' });
+    else if (!already) {
+      const byPid = new Map(input.players.map((p) => [p.pid, p]));
+      const ri = input.times.findIndex((_, i) => !keepIdx.has(i) && four.every((pid) => byPid.get(pid).avail[i]));
+      if (ri < 0) topWarn.push({ code: 'TOP_GAME_IMPOSSIBLE', message: '상급자 4명이 함께 있는 라운드가 없어 상급자 경기를 넣지 못했어요' });
+      else { input.topGroup = four; input.topRound = ri; }
+    }
+  }
   // 라운드 수에 따라 시도 횟수를 조절해 태블릿에서도 1초 안에 끝나게 한다
   const attempts = input.attempts ?? Math.max(15, Math.round(360 / Math.max(input.times.length, 1)));
   let best = null;
@@ -173,5 +204,43 @@ export function generateSchedule(input) {
     const r = attempt(input, (input.seed >>> 0) + i * 7919);
     if (!best || r.cost < best.cost) best = r;
   }
-  return { rounds: best.rounds, warnings: warningsFor(best, input) };
+  return { rounds: best.rounds, warnings: [...topWarn, ...warningsFor(best, input)] };
+}
+
+// 점수가 있거나 손본(locked) 라운드는 그대로 두고 나머지만 다시 짠다
+export function regenerate(session, players, rankOrder, seed) {
+  const times = session.rounds.map((r) => r.time);
+  const ids = players.map((p) => p.pid);
+  const keepRounds = session.rounds
+    .filter((r) => r.locked || r.matches.some((m) => m.score))
+    .map((r) => {
+      const playing = r.matches.flatMap((m) => [...m.a, ...m.b]);
+      return { ...r, rest: ids.filter((p) => !playing.includes(p)) };
+    });
+  return generateSchedule({ players, times, courts: session.courts, mixed: session.mixed, keepRounds, rankOrder, seed });
+}
+
+// 수동으로 짠 라운드 검사. 등급 문자는 라벨에 드러내지 않는다
+export function checkRound(round, ctx) {
+  const issues = [];
+  const seen = new Set();
+  const pts = (pid) => GRADE_POINTS[ctx.grades[pid]] || 2;
+  const pairsBefore = new Set();
+  for (const r of ctx.earlierRounds || []) for (const m of r.matches) for (const t of [m.a, m.b]) if (t[0] && t[1]) pairsBefore.add(pairKey(t[0], t[1]));
+  for (const m of round.matches) {
+    for (const pid of [...m.a, ...m.b]) {
+      if (!pid) continue;
+      if (seen.has(pid)) issues.push({ court: m.court, code: 'DUPLICATE', block: true, label: '같은 사람이 두 번 들어감' });
+      seen.add(pid);
+      if (ctx.avail[pid] && ctx.avail[pid][round.index] === false) issues.push({ court: m.court, code: 'UNAVAILABLE', block: true, label: '이 시간에 없는 사람' });
+    }
+    const full = (t) => t[0] && t[1];
+    if (!full(m.a) || !full(m.b)) continue;
+    const gctx = { grade: ctx.grades };
+    if (Math.abs(pts(m.a[0]) + pts(m.a[1]) - pts(m.b[0]) - pts(m.b[1])) >= 2) issues.push({ court: m.court, code: 'SKILL_GAP', block: false, label: '실력 차 큼' });
+    if (isAC(m.a, gctx) && isAC(m.b, gctx)) issues.push({ court: m.court, code: 'AC_VS_AC', block: false, label: '실력 조합 주의' });
+    if (ctx.mixed && [m.a, m.b].some((t) => ctx.genders[t[0]] === ctx.genders[t[1]])) issues.push({ court: m.court, code: 'MIXED_VIOLATION', block: false, label: '혼복 조건 아님' });
+    if ([m.a, m.b].some((t) => pairsBefore.has(pairKey(t[0], t[1])))) issues.push({ court: m.court, code: 'PARTNER_REPEAT', block: false, label: '같은 파트너 반복' });
+  }
+  return issues;
 }
