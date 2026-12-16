@@ -73,6 +73,25 @@ function arrangeRound(chosen, k, mixedCourts, ctx, rng, fixedGroup) {
   return res.map(({ a, b }) => ({ a, b }));
 }
 
+// 청백전: 청 2명 vs 백 2명. 같은 팀끼리만 자리를 바꿔 가며 비용을 줄인다
+function arrangeTeam(blue, white, k, ctx, rng) {
+  const groups = Array.from({ length: k }, (_, i) => ({ b: [blue[2 * i], blue[2 * i + 1]], w: [white[2 * i], white[2 * i + 1]] }));
+  const cost = (g) => matchCost(g.b, g.w, ctx);
+  let res = groups.map(cost);
+  for (let t = 0; t < (k > 1 ? 60 * k : 0); t++) {
+    const gi = Math.floor(rng() * k), gj = Math.floor(rng() * k);
+    if (gi === gj) continue;
+    const side = rng() < 0.5 ? 'b' : 'w';
+    const xi = Math.floor(rng() * 2), xj = Math.floor(rng() * 2);
+    const A = groups[gi][side], B = groups[gj][side];
+    [A[xi], B[xj]] = [B[xj], A[xi]];
+    const ca = cost(groups[gi]), cb = cost(groups[gj]);
+    if (ca + cb <= res[gi] + res[gj]) { res[gi] = ca; res[gj] = cb; }
+    else [A[xi], B[xj]] = [B[xj], A[xi]];
+  }
+  return groups.map((g) => ({ a: g.b, b: g.w }));
+}
+
 function recordRound(round, ctx, games) {
   for (const m of round.matches) {
     const ps = [...m.a, ...m.b];
@@ -85,10 +104,12 @@ function recordRound(round, ctx, games) {
 }
 
 function attempt(input, seed) {
-  const { players, times, courts, mixed, keepRounds = [], topGroup = null, topRound = -1 } = input;
+  const { players, times, courts, keepRounds = [], topGroup = null, topRound = -1 } = input;
+  const mode = input.mode || 'rotation';
+  const mixed = mode === 'rotation' && input.mixed;
   const rng = makeRng(seed);
-  const ctx = { pts: {}, grade: {}, gender: {}, partner: new Map(), opp: new Map(), mixedMode: !!mixed };
-  for (const p of players) { ctx.pts[p.pid] = GRADE_POINTS[p.grade] || 2; ctx.grade[p.pid] = p.grade; ctx.gender[p.pid] = p.gender; }
+  const ctx = { pts: {}, grade: {}, gender: {}, side: {}, partner: new Map(), opp: new Map(), mixedMode: !!mixed };
+  for (const p of players) { ctx.pts[p.pid] = GRADE_POINTS[p.grade] || 2; ctx.grade[p.pid] = p.grade || 'B'; ctx.gender[p.pid] = p.gender; ctx.side[p.pid] = p.side; }
   const keep = new Map(keepRounds.map((r) => [r.index, r]));
   const games = {}, expected = {};
   players.forEach((p) => { games[p.pid] = 0; expected[p.pid] = 0; });
@@ -107,10 +128,56 @@ function attempt(input, seed) {
       info.push({ k: kr.matches.length, mixedCourts: 0, wantMixed: 0 });
       return;
     }
-    const k = Math.min(courts, Math.floor(avail.length / 4));
-    avail.forEach((p) => { expected[p] += (4 * k) / Math.max(avail.length, 1); });
     const prio = (p) => games[p] - expected[p] + rng() * 0.01;
     const order = (list) => list.map((p) => [prio(p), p]).sort((x, y) => x[0] - y[0]).map((x) => x[1]);
+    const pushRound = (matches, chosen, extra = {}) => {
+      const round = {
+        index: ri, time, locked: false,
+        matches: matches.map((m, i) => ({ court: i + 1, a: m.a, b: m.b, score: null, ...(m.group ? { group: m.group } : {}) })),
+        rest: players.map((p) => p.pid).filter((p) => !chosen.includes(p)),
+      };
+      for (const m of round.matches) cost += matchCost(m.a, m.b, ctx);
+      recordRound(round, ctx, games);
+      rounds.push(round);
+      info.push({ k: round.matches.length, mixedCourts: 0, wantMixed: 0, ...extra });
+    };
+
+    if (mode === 'team') {
+      const blue = avail.filter((p) => ctx.side[p] === 'blue'), white = avail.filter((p) => ctx.side[p] === 'white');
+      const kt = Math.min(courts, Math.floor(blue.length / 2), Math.floor(white.length / 2));
+      blue.forEach((p) => { expected[p] += (2 * kt) / blue.length; });
+      white.forEach((p) => { expected[p] += (2 * kt) / white.length; });
+      const cb = order(blue).slice(0, 2 * kt), cw = order(white).slice(0, 2 * kt);
+      pushRound(kt > 0 ? arrangeTeam(cb, cw, kt, ctx, rng) : [], [...cb, ...cw]);
+      return;
+    }
+    if (mode === 'level') {
+      const byLevel = { A: [], B: [], C: [] };
+      avail.forEach((p) => (byLevel[ctx.grade[p]] || byLevel.B).push(p));
+      const cnt = { A: 0, B: 0, C: 0 };
+      const played = (g) => byLevel[g].reduce((n, p) => n + games[p], 0);
+      for (let t = 0; t < courts; t++) {
+        const cand = ['A', 'B', 'C'].filter((g) => byLevel[g].length >= 4 * (cnt[g] + 1));
+        if (!cand.length) break;
+        cand.sort((x, y) => (played(x) + 4 * cnt[x]) / byLevel[x].length - (played(y) + 4 * cnt[y]) / byLevel[y].length);
+        cnt[cand[0]]++;
+      }
+      const matches = [], chosen = [];
+      for (const g of ['A', 'B', 'C']) {
+        const n = byLevel[g].length;
+        if (!n) continue;
+        byLevel[g].forEach((p) => { expected[p] += (4 * cnt[g]) / n; });
+        if (!cnt[g]) continue;
+        const cg = order(byLevel[g]).slice(0, 4 * cnt[g]);
+        chosen.push(...cg);
+        arrangeRound(cg, cnt[g], 0, ctx, rng, null).forEach((m) => matches.push({ ...m, group: g }));
+      }
+      pushRound(matches, chosen, { small: ['A', 'B', 'C'].filter((g) => byLevel[g].length > 0 && byLevel[g].length < 4) });
+      return;
+    }
+
+    const k = Math.min(courts, Math.floor(avail.length / 4));
+    avail.forEach((p) => { expected[p] += (4 * k) / Math.max(avail.length, 1); });
 
     let chosen = [];
     let fixedGroup = null;
@@ -129,15 +196,7 @@ function attempt(input, seed) {
     chosen.push(...others.slice(0, 4 * k - chosen.length));
 
     const matches = k > 0 ? arrangeRound(chosen, k, mixedCourts, ctx, rng, fixedGroup) : [];
-    const round = {
-      index: ri, time, locked: false,
-      matches: matches.map((m, i) => ({ court: i + 1, a: m.a, b: m.b, score: null })),
-      rest: players.map((p) => p.pid).filter((p) => !chosen.includes(p)),
-    };
-    for (const m of round.matches) cost += matchCost(m.a, m.b, ctx);
-    recordRound(round, ctx, games);
-    rounds.push(round);
-    info.push({ k, mixedCourts, wantMixed });
+    pushRound(matches, chosen, { mixedCourts, wantMixed });
   });
 
   let fair = 0;
@@ -159,6 +218,12 @@ function warningsFor(best, input) {
       w.push({ code: 'GENDER_IMBALANCE', round: ri, message: `${ri + 1}라운드: 혼복 ${inf.mixedCourts}면, 섞은 코트 ${r.matches.length - inf.mixedCourts}면` });
     }
   });
+  if (input.mode === 'level') {
+    for (const g of ['A', 'B', 'C']) {
+      const rs = best.info.map((inf, ri) => (inf.small?.includes(g) ? ri + 1 : 0)).filter(Boolean);
+      if (rs.length) w.push({ code: 'LEVEL_TOO_SMALL', message: `${g}조는 4명이 안 돼 경기가 없는 라운드가 있어요 (${rs.join('·')}라운드)` });
+    }
+  }
   let rep = 0;
   for (const n of best.ctx.partner.values()) if (n > 1) rep += n - 1;
   if (rep > 0) w.push({ code: 'PARTNER_REPEAT', message: `같은 파트너가 ${rep}번 반복돼요(인원에 비해 라운드가 많아요)` });
@@ -184,6 +249,8 @@ const sameSet = (x, y) => x.length === y.length && x.every((v) => y.includes(v))
 
 export function generateSchedule(input) {
   input = { ...input };
+  const rotation = !input.mode || input.mode === 'rotation';
+  if (!rotation) input.rankOrder = null; // 상급자 경기는 일반 로테이션에서만
   const four = input.rankOrder ? topFour(input.players, input.rankOrder, input.mixed) : null;
   const keepIdx = new Set((input.keepRounds || []).map((r) => r.index));
   const topWarn = [];
@@ -219,7 +286,7 @@ export function regenerate(session, players, rankOrder, seed, opts = {}) {
       const playing = r.matches.flatMap((m) => [...m.a, ...m.b]);
       return { ...r, rest: ids.filter((p) => !playing.includes(p)) };
     });
-  return generateSchedule({ players, times, courts: session.courts, mixed: session.mixed, keepRounds, rankOrder, seed });
+  return generateSchedule({ players, times, courts: session.courts, mixed: session.mixed, mode: session.mode || 'rotation', keepRounds, rankOrder, seed });
 }
 
 // 수동으로 짠 라운드 검사. 등급 문자는 라벨에 드러내지 않는다
@@ -243,7 +310,34 @@ export function checkRound(round, ctx) {
     if (Math.abs(pts(m.a[0]) + pts(m.a[1]) - pts(m.b[0]) - pts(m.b[1])) >= 2) issues.push({ court: m.court, code: 'SKILL_GAP', block: false, label: '실력 차 큼' });
     if (isAC(m.a, gctx) && isAC(m.b, gctx)) issues.push({ court: m.court, code: 'AC_VS_AC', block: false, label: '실력 조합 주의' });
     if (ctx.mixed && [m.a, m.b].some((t) => ctx.genders[t[0]] === ctx.genders[t[1]])) issues.push({ court: m.court, code: 'MIXED_VIOLATION', block: false, label: '혼복 조건 아님' });
+    if (ctx.mode === 'team') {
+      const sd = (p) => ctx.sides?.[p];
+      if (sd(m.a[0]) !== sd(m.a[1]) || sd(m.b[0]) !== sd(m.b[1]) || sd(m.a[0]) === sd(m.b[0])) issues.push({ court: m.court, code: 'TEAM_MIX', block: false, label: '청백 섞임' });
+    }
+    if (ctx.mode === 'level' && new Set([...m.a, ...m.b].map((p) => ctx.grades[p] || 'B')).size > 1) issues.push({ court: m.court, code: 'LEVEL_MIX', block: false, label: '다른 조와 섞임' });
     if ([m.a, m.b].some((t) => pairsBefore.has(pairKey(t[0], t[1])))) issues.push({ court: m.court, code: 'PARTNER_REPEAT', block: false, label: '같은 파트너 반복' });
   }
   return issues;
+}
+
+// 청백전 팀 자동 나누기: 실력 높은 순서로 청·백·백·청… 지그재그로 나눠 균형을 맞춘다
+export function splitTeams(players, rankOrder = []) {
+  const idx = (pid) => { const i = rankOrder.indexOf(pid); return i < 0 ? 1e9 : i; };
+  const sorted = [...players].sort((x, y) => (GRADE_POINTS[y.grade] || 2) - (GRADE_POINTS[x.grade] || 2) || idx(x.pid) - idx(y.pid));
+  const out = {};
+  sorted.forEach((p, i) => { out[p.pid] = (i % 4 === 0 || i % 4 === 3) ? 'blue' : 'white'; });
+  return out;
+}
+
+// 청백전 점수판: 이긴 경기 수와 딴 게임 수
+export function teamScore(rounds, sides) {
+  const t = { blue: { wins: 0, games: 0 }, white: { wins: 0, games: 0 } };
+  for (const r of rounds) for (const m of r.matches) {
+    if (!m.score) continue;
+    const sa = sides[m.a[0]], sb = sides[m.b[0]];
+    if (!t[sa] || !t[sb] || sa === sb) continue;
+    t[sa].games += m.score.a; t[sb].games += m.score.b;
+    if (m.score.a > m.score.b) t[sa].wins++; else if (m.score.b > m.score.a) t[sb].wins++;
+  }
+  return t;
 }

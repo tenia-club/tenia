@@ -1,0 +1,59 @@
+// 게임비: 지면 1,000원, 6:0(러브)으로 지면 6,000원, 댓글지각 3,000원, 정모지각 3,000원
+export const FEES = { loss: 1000, love: 6000, commentLate: 3000, meetingLate: 3000 };
+
+const keyOf = (a) => (a.memberId ? a.memberId : 'guest:' + a.guestName);
+
+// 한 모임의 사람별 게임비. session.lateFees = { pid: { comment: bool, meeting: bool } }
+export function sessionFees(session) {
+  const rows = new Map();
+  const row = (a) => {
+    const key = keyOf(a);
+    if (!rows.has(key)) rows.set(key, { key, memberId: a.memberId || null, guestName: a.memberId ? null : a.guestName, losses: 0, loves: 0, game: 0, commentLate: 0, meetingLate: 0, total: 0 });
+    return rows.get(key);
+  };
+  const byPid = new Map(session.attendees.map((a) => [a.pid, a]));
+  session.attendees.forEach(row);
+  for (const r of session.rounds || []) for (const m of r.matches) {
+    if (!m.score || m.score.a === m.score.b) continue;
+    const [loser, lg] = m.score.a < m.score.b ? [m.a, m.score.a] : [m.b, m.score.b];
+    for (const pid of loser) {
+      const a = byPid.get(pid);
+      if (!a) continue;
+      const x = row(a);
+      x.losses++;
+      if (lg === 0) { x.loves++; x.game += FEES.love; } else x.game += FEES.loss;
+    }
+  }
+  for (const [pid, f] of Object.entries(session.lateFees || {})) {
+    const a = byPid.get(pid);
+    if (!a) continue;
+    const x = row(a);
+    if (f.comment) x.commentLate += FEES.commentLate;
+    if (f.meeting) x.meetingLate += FEES.meetingLate;
+  }
+  for (const x of rows.values()) x.total = x.game + x.commentLate + x.meetingLate;
+  return [...rows.values()];
+}
+
+export function periodKey(date, kind) {
+  return kind === 'year' ? date.slice(0, 4) : kind === 'month' ? date.slice(0, 7) : date;
+}
+
+// 기간(일·월·연)별 합계: [{ period, people: [...], total }] 과거 순서
+export function feeTotals(sessions, kind) {
+  const map = new Map();
+  for (const s of sessions) {
+    const k = periodKey(s.date, kind);
+    if (!map.has(k)) map.set(k, new Map());
+    const people = map.get(k);
+    for (const x of sessionFees(s)) {
+      const y = people.get(x.key) || { ...x, losses: 0, loves: 0, game: 0, commentLate: 0, meetingLate: 0, total: 0 };
+      for (const f of ['losses', 'loves', 'game', 'commentLate', 'meetingLate', 'total']) y[f] += x[f];
+      people.set(x.key, y);
+    }
+  }
+  return [...map.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([period, people]) => {
+    const list = [...people.values()];
+    return { period, people: list, total: list.reduce((n, x) => n + x.total, 0) };
+  });
+}

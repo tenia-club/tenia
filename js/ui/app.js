@@ -3,7 +3,7 @@ import { openStore } from '../store.js';
 import { todayISO } from '../core/time.js';
 import { toast } from './picker.js';
 
-const TAB_MODULES = { 1: './tab-members.js', 2: './tab-records.js', 3: './tab-bracket.js', 4: './tab-partners.js' };
+const TAB_MODULES = { 1: './tab-members.js', 2: './tab-records.js', 3: './tab-bracket.js', 4: './tab-partners.js', 5: './tab-fees.js' };
 
 const app = {
   state: { store: null, members: [], sessions: [], tab: 3, unlocked: false },

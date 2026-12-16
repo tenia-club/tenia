@@ -71,10 +71,11 @@ export async function renderBracketImage(session, nameOf) {
       const x = PAD + 28 + col * (courtW + GAP), cy = y + 70 + row * (230 + GAP);
       roundRect(ctx, x, cy, courtW, 230, 16, C.court, C.line);
       ctx.fillStyle = C.green; ctx.font = `800 24px ${FONT}`; ctx.textAlign = 'left';
-      ctx.fillText(`${m.court}코트`, x + 20, cy + 38);
+      ctx.fillText(`${m.court}코트` + (m.group ? ` · ${m.group}조` : ''), x + 20, cy + 38);
       ctx.textAlign = 'center';
       ctx.fillStyle = C.ink; ctx.font = `800 34px ${FONT}`;
-      const team = (t) => fitText(ctx, t.map((p) => nameOf(p) || '—').join(' · '), courtW - 40);
+      const sideOf = (t) => { const sd = session.mode === 'team' ? session.attendees.find((x) => x.pid === t[0])?.team : null; return sd ? (sd === 'blue' ? '[청] ' : '[백] ') : ''; };
+      const team = (t) => fitText(ctx, sideOf(t) + t.map((p) => nameOf(p) || '—').join(' · '), courtW - 40);
       ctx.fillText(team(m.a), x + courtW / 2, cy + 92);
       ctx.fillStyle = C.muted; ctx.font = `700 22px ${FONT}`;
       ctx.fillText('VS', x + courtW / 2, cy + 128);

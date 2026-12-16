@@ -1,0 +1,33 @@
+import { test, eq } from './harness.js';
+import { FEES, sessionFees, feeTotals, periodKey } from '../js/core/fees.js';
+
+const S = (date, matches, extra = {}) => ({ id: 's_' + date, date, attendees: [
+  { pid: 'm1', memberId: 'm1' }, { pid: 'm2', memberId: 'm2' }, { pid: 'm3', memberId: 'm3' }, { pid: 'g1', memberId: null, guestName: '김민수G' }],
+  rounds: [{ matches }], ...extra });
+const M = (a, b, sa, sb) => ({ a, b, score: sa == null ? null : { a: sa, b: sb } });
+
+test('요금표', () => eq(FEES, { loss: 1000, love: 6000, commentLate: 3000, meetingLate: 3000 }));
+test('지면 1,000원, 이기면 0원', () => {
+  const r = sessionFees(S('2026-12-19', [M(['m1', 'm2'], ['m3', 'g1'], 6, 4)]));
+  eq(r.find((x) => x.key === 'm3').game, 1000); eq(r.find((x) => x.key === 'm1').game, 0);
+});
+test('6:0으로 지면 6,000원', () => eq(sessionFees(S('2026-12-19', [M(['m1', 'm2'], ['m3', 'g1'], 6, 0)])).find((x) => x.key === 'm3').game, 6000));
+test('점수 없는 경기는 게임비 없음', () => eq(sessionFees(S('2026-12-19', [M(['m1', 'm2'], ['m3', 'g1'])])).every((x) => x.game === 0), true));
+test('여러 경기 합산과 진 횟수·러브 횟수', () => {
+  const r = sessionFees(S('2026-12-19', [M(['m1', 'm2'], ['m3', 'g1'], 6, 4), M(['m3', 'm1'], ['m2', 'g1'], 0, 6)])).find((x) => x.key === 'm3');
+  eq([r.losses, r.loves, r.game], [2, 1, 7000]);
+});
+test('댓글지각·정모지각 3,000원씩', () => {
+  const r = sessionFees(S('2026-12-19', [], { lateFees: { m1: { comment: true, meeting: true }, m2: { comment: true } } }));
+  eq([r.find((x) => x.key === 'm1').total, r.find((x) => x.key === 'm2').total, r.find((x) => x.key === 'm3').total], [6000, 3000, 0]);
+});
+test('게스트는 이름으로 구분', () => eq(sessionFees(S('2026-12-19', [M(['m1', 'm2'], ['m3', 'g1'], 6, 4)])).find((x) => x.key === 'guest:김민수G').game, 1000));
+test('기간 키', () => eq(['day', 'month', 'year'].map((k) => periodKey('2026-12-19', k)), ['2026-12-19', '2026-12', '2026']));
+test('월별 합계: 사람별·전체', () => {
+  const ss = [S('2026-12-05', [M(['m1', 'm2'], ['m3', 'g1'], 6, 0)]), S('2026-12-19', [M(['m1', 'm2'], ['m3', 'g1'], 4, 6)], { lateFees: { m3: { meeting: true } } }), S('2026-11-28', [M(['m1', 'm2'], ['m3', 'g1'], 6, 1)])];
+  const t = feeTotals(ss, 'month');
+  eq(t.map((p) => p.period), ['2026-11', '2026-12']);
+  const dec = t[1];
+  eq(dec.people.find((x) => x.key === 'm3'), { key: 'm3', memberId: 'm3', guestName: null, losses: 1, loves: 1, game: 6000, commentLate: 0, meetingLate: 3000, total: 9000 });
+  eq(dec.total, 6000 + 6000 + 1000 + 1000 + 3000);
+});
