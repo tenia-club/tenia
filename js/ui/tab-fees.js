@@ -1,5 +1,6 @@
 // 탭 · 게임비 (일별 · 월별 · 연도별)
 import { h, dateLabel } from './util.js';
+import { toast } from './picker.js';
 import { FEES, feeTotals } from '../core/fees.js';
 
 const won = (n) => (n ? n.toLocaleString('ko-KR') + '원' : '-');
@@ -39,6 +40,20 @@ export function render(root, state, app) {
     await app.saveSession(daySession);
     app.rerender();
   };
+  // 불참도 지각비처럼 눌러서 넣고 뺀다(대진표의 불참 처리와 같은 값)
+  const toggleAbsent = async (row) => {
+    const at = daySession.attendees.find((a) => a.pid === pidOf(row));
+    if (!at) return;
+    at.absent = !at.absent;
+    const inBracket = at.absent && daySession.rounds.some((r) => !r.locked && !r.matches.some((m) => m.score) && r.matches.some((m) => [...m.a, ...m.b].includes(at.pid)));
+    app.keepScroll = true;
+    await app.saveSession(daySession);
+    if (inBracket) toast('불참 처리했어요. 대진표에서 "다시 섞기"를 누르면 남은 라운드에서 빠져요', 4000);
+    app.rerender();
+  };
+  const absentCell = (row) => daySession
+    ? h('td', { class: 'num' }, h('button', { class: 'chip fee-toggle' + (row.noShow ? ' on' : ''), onclick: () => toggleAbsent(row) }, row.noShow ? won(row.noShow) : '+'))
+    : h('td', { class: 'num' }, won(row.noShow));
   const lateCell = (row, field, amount) => daySession
     ? h('td', { class: 'num' }, h('button', { class: 'chip fee-toggle' + (amount ? ' on' : ''), onclick: () => toggle(row, field === 'commentLate' ? 'comment' : 'meeting') }, amount ? won(amount) : '+'))
     : h('td', { class: 'num' }, won(amount));
@@ -49,7 +64,7 @@ export function render(root, state, app) {
   const sum = (f) => people.reduce((n, x) => n + x[f], 0);
   root.append(h('div', { class: 'panel' },
     h('div', { class: 'panel-head' }, h('h2', {}, `${periodLabel(sel.period, kind)} 게임비 · 합계 ${won(sel.total)}`),
-      daySession ? h('span', { class: 'muted' }, '지각비 칸을 누르면 넣고 뺄 수 있어요') : null),
+      daySession ? h('span', { class: 'muted' }, '지각비·불참 칸을 누르면 넣고 뺄 수 있어요') : null),
     h('table', { class: 'list' },
       h('thead', {}, h('tr', {}, ['순위', '이름', '진 경기', '러브', '게임비', '댓글지각', '정모지각', '불참', '합계'].map((t, i) => h('th', { class: i > 1 ? 'num' : '' }, t)))),
       h('tbody', {}, people.map((r, i) => h('tr', { class: r.total ? '' : 'dim' },
@@ -58,7 +73,7 @@ export function render(root, state, app) {
         h('td', { class: 'num' }, r.losses || '-'), h('td', { class: 'num' }, r.loves || '-'),
         h('td', { class: 'num' }, won(r.game)),
         lateCell(r, 'commentLate', r.commentLate), lateCell(r, 'meetingLate', r.meetingLate),
-        h('td', { class: 'num' }, won(r.noShow)),
+        absentCell(r),
         h('td', { class: 'num' }, h('b', {}, won(r.total)))))),
       h('tfoot', {}, h('tr', {},
         h('td', {}), h('td', {}, h('b', {}, '합계')), h('td', { class: 'num' }, sum('losses')), h('td', { class: 'num' }, sum('loves')),
