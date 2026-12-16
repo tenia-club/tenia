@@ -185,3 +185,18 @@ table.list tr.dim td { color: var(--muted); }
 .fee-toggle { min-height: 32px; padding: 0 10px; font-size: 13px; }
 table.list tfoot td { border-top: 2px solid var(--line); padding-top: 10px; }
 .late-mark { display: inline-block; font-size: 11px; font-weight: 800; background: #fde8e6; color: #b3261e; border-radius: 6px; padding: 1px 5px; margin-right: 4px; vertical-align: 1px; }
+.att-cell.absent { background: #f6f6f6; color: var(--muted); }
+.att-cell.absent .nm { text-decoration: line-through; }
+/* 파트너는 한 상자로 묶고, 상대와는 색과 VS로 확실히 나눈다 */
+.team { grid-template-columns: 1fr auto 1fr; gap: 0; align-items: center; border-radius: 12px; padding: 4px; border: 2px solid transparent; }
+.team .slot { border: 0; background: #fff; }
+.team .amp { padding: 0 5px; font-size: 13px; font-weight: 800; opacity: .55; }
+.team-a { background: #dcefe2; border-color: #9fcdb0; color: #1f5a38; }
+.team-b { background: #fbecd6; border-color: #e6c08a; color: #7a4a12; }
+.team .slot { color: var(--ink); }
+.vs { display: flex; align-items: center; gap: 8px; }
+.vs::before, .vs::after { content: ''; flex: 1; border-top: 1px dashed #cfd8d2; }
+.vs span { background: var(--ink); color: #fff; border-radius: 999px; padding: 3px 9px; font-size: 11px; letter-spacing: .08em; }
+.team.on-blue { background: #dbe8fb; border-color: #8fb3e8; color: #1d4f9c; }
+.team.on-white { background: #eef1f3; border-color: #c3ccd3; color: #4b5560; }
+.team.on-blue .slot, .team.on-white .slot { box-shadow: none; }

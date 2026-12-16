@@ -30,7 +30,7 @@ function playersFor(session, state) {
   const players = session.attendees.map((a) => {
     const m = a.memberId ? byId.get(a.memberId) : null;
     const grade = session.grades[a.pid] || (m ? grades[m.id] || 'B' : a.guestGrade || 'B');
-    return { pid: a.pid, grade, gender: isFemale(a, m) ? 'F' : 'M', side: a.team, avail: availableRounds(a, times) };
+    return { pid: a.pid, grade, gender: isFemale(a, m) ? 'F' : 'M', side: a.team, avail: a.absent ? times.map(() => false) : availableRounds(a, times) };
   });
   const rankOrder = [...order.filter((id) => session.attendees.some((a) => a.pid === id)), ...session.attendees.filter((a) => !a.memberId).map((a) => a.pid)];
   return { players, rankOrder };
@@ -41,7 +41,7 @@ function snapshotGrades(session, players) {
 }
 
 function recomputeRest(session) {
-  const all = session.attendees.map((a) => a.pid);
+  const all = session.attendees.filter((a) => !a.absent).map((a) => a.pid);
   for (const r of session.rounds) {
     const playing = new Set(r.matches.flatMap((m) => [...m.a, ...m.b]).filter(Boolean));
     r.rest = all.filter((p) => !playing.has(p));
@@ -168,7 +168,8 @@ function attendeePanel(s, state, app, nameOf) {
   const cells = Math.max(s.cellCount || DEFAULT_CELLS, s.attendees.length);
   const lateCount = s.attendees.filter((a) => a.arrive || a.leave).length;
   const head = h('div', { class: 'panel-head' },
-    h('h2', {}, `오늘 참가자 (${s.attendees.length}명)`),
+    h('h2', {}, `오늘 참가자 (${s.attendees.filter((a) => !a.absent).length}명)`),
+    s.attendees.some((a) => a.absent) ? h('span', { class: 'tag bad' }, `불참 ${s.attendees.filter((a) => a.absent).length}명`) : null,
     lateCount ? h('span', { class: 'tag warn' }, `늦참·조퇴 ${lateCount}명`) : null,
     s.mode === 'team' ? h('span', { class: 'tag side-blue' }, `청 ${s.attendees.filter((a) => a.team === 'blue').length}`) : null,
     s.mode === 'team' ? h('span', { class: 'tag side-white' }, `백 ${s.attendees.filter((a) => a.team === 'white').length}`) : null,
@@ -183,8 +184,8 @@ function attendeePanel(s, state, app, nameOf) {
     if (a) {
       const note = a.arrive ? `늦참 ${a.arrive}~` : a.leave ? `~${a.leave} 조퇴` : '';
       const note2 = a.arrive && a.leave ? ` · ~${a.leave} 조퇴` : '';
-      grid.append(h('button', { class: 'att-cell filled', onclick: () => attendeeMenu(s, a, state, app, nameOf) },
-        h('span', {}, lateMark(s, a.pid), s.mode === 'team' && a.team ? h('span', { class: 'side side-' + a.team }, SIDE_LABEL[a.team]) : null, nameOf.el(a.pid), note ? h('span', { class: 'note' }, note + note2) : null),
+      grid.append(h('button', { class: 'att-cell filled' + (a.absent ? ' absent' : ''), onclick: () => attendeeMenu(s, a, state, app, nameOf) },
+        h('span', {}, a.absent ? h('span', { class: 'late-mark' }, '불참') : null, lateMark(s, a.pid), s.mode === 'team' && a.team ? h('span', { class: 'side side-' + a.team }, SIDE_LABEL[a.team]) : null, nameOf.el(a.pid), note ? h('span', { class: 'note' }, note + note2) : null),
         h('span', { class: 'clock', onclick: (e) => { e.stopPropagation(); timeMenu(s, a, state, app, nameOf); } }, '⏰')));
     } else grid.append(h('button', { class: 'att-cell empty-cell', onclick: () => addAttendees(s, state, app) }, '+ 이름'));
   }
@@ -253,6 +254,7 @@ async function attendeeMenu(s, a, state, app, nameOf) {
     { value: 'time', label: '늦참·조퇴' }, { value: 'w', label: female ? '여자 W 빼기' : '여자 W 붙이기' }, ...teamOpt,
     { value: 'comment', label: late.comment ? '댓글지각 취소' : '댓글지각 (3,000원)' },
     { value: 'meeting', label: late.meeting ? '정모지각 취소' : '정모지각 (3,000원)' },
+    { value: 'absent', label: a.absent ? '불참 취소' : '불참 처리 (3,000원)' },
     { value: 'remove', label: '참가자에서 빼기' }] });
   if (v === 'time') return timeMenu(s, a, state, app, nameOf);
   if (v === 'comment' || v === 'meeting') {
@@ -271,6 +273,12 @@ async function attendeeMenu(s, a, state, app, nameOf) {
     else a.guestGender = female ? 'M' : 'F';
     if (s.mixed && s.rounds.length) return attendeesChanged(s, state, app, JSON.stringify(s.attendees));
     return save(s, app);
+  }
+  if (v === 'absent') {
+    const before = JSON.stringify(s.attendees);
+    a.absent = !a.absent;
+    toast(a.absent ? `${nameOf(a.pid)} 불참 처리했어요 · 벌금 3,000원, 대진에서 빠져요` : `${nameOf(a.pid)} 불참을 취소했어요`);
+    return attendeesChanged(s, state, app, before);
   }
   if (v === 'remove') {
     const before = JSON.stringify(s.attendees);
@@ -416,7 +424,7 @@ function roundView(s, r, ri, isNow, ctxBase, state, app, nameOf) {
 async function editExclusions(s, r, ri, state, app, nameOf, m = null) {
   const times = timesOf(s);
   const ex = new Set(r.excluded || []);
-  const here = s.attendees.filter((a) => availableRounds(a, times)[ri]);
+  const here = s.attendees.filter((a) => !a.absent && availableRounds(a, times)[ri]);
   const onCourt = m ? new Set([...m.a, ...m.b].filter(Boolean)) : new Set();
   const v = await pickName({
     title: `${ri + 1}라운드${m ? ` ${m.court}코트` : ''} 자동제외 (누르면 넣고 빼요)`,
@@ -453,9 +461,9 @@ function courtView(s, r, ri, m, issues, state, app, nameOf) {
       blocks.map((l) => h('span', { class: 'tag bad' }, l)), labels.map((l) => h('span', { class: 'tag warn' }, l)),
       h('div', { class: 'spacer' }),
       h('button', { class: 'ghost small', onclick: () => editExclusions(s, r, ri, state, app, nameOf, m) }, '제외')),
-    h('div', { class: 'team' + sideClass(s, m.a) }, slot('a', 0), slot('a', 1)),
-    h('div', { class: 'vs' }, 'VS'),
-    h('div', { class: 'team' + sideClass(s, m.b) }, slot('b', 0), slot('b', 1)),
+    h('div', { class: 'team team-a' + sideClass(s, m.a) }, slot('a', 0), h('span', { class: 'amp' }, '&'), slot('a', 1)),
+    h('div', { class: 'vs' }, h('span', {}, 'VS')),
+    h('div', { class: 'team team-b' + sideClass(s, m.b) }, slot('b', 0), h('span', { class: 'amp' }, '&'), slot('b', 1)),
     open ? scorePad(s, m, key, state, app, nameOf) :
       h('button', { class: 'score-btn' + (m.score ? '' : ' none'), disabled: !full, onclick: () => { state.scoreOpen = key; state.scoreDraft = m.score ? { ...m.score } : { a: null, b: null }; state.scoreMsg = ''; app.keepScroll = true; app.rerender(); } },
         m.score ? `${m.score.a} : ${m.score.b}` : '점수 입력'));
@@ -498,9 +506,9 @@ async function editSlot(s, r, ri, m, team, i, state, app, nameOf) {
   const free = [], elsewhere = [], away = [];
   for (const a of s.attendees) {
     if (a.pid === current) continue;
-    const avail = availableRounds(a, times)[ri];
+    const avail = !a.absent && availableRounds(a, times)[ri];
     const games = `${gamesIn(s, a.pid)}경기`;
-    if (!avail) away.push({ pid: a.pid, name: nameOf(a.pid), note: a.arrive && times[ri] < a.arrive ? '늦참' : '조퇴', disabled: true });
+    if (!avail) away.push({ pid: a.pid, name: nameOf(a.pid), note: a.absent ? '불참' : a.arrive && times[ri] < a.arrive ? '늦참' : '조퇴', disabled: true });
     else if (where.has(a.pid)) elsewhere.push({ pid: a.pid, name: nameOf(a.pid), note: `${where.get(a.pid).mm.court}코트 · ${games}` });
     else free.push({ pid: a.pid, name: nameOf(a.pid), note: games });
   }

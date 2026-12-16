@@ -6,7 +6,7 @@ const S = (date, matches, extra = {}) => ({ id: 's_' + date, date, attendees: [
   rounds: [{ matches }], ...extra });
 const M = (a, b, sa, sb) => ({ a, b, score: sa == null ? null : { a: sa, b: sb } });
 
-test('요금표', () => eq(FEES, { loss: 1000, love: 6000, commentLate: 3000, meetingLate: 3000 }));
+test('요금표', () => eq(FEES, { loss: 1000, love: 6000, commentLate: 3000, meetingLate: 3000, noShow: 3000 }));
 test('지면 1,000원, 이기면 0원', () => {
   const r = sessionFees(S('2026-12-19', [M(['m1', 'm2'], ['m3', 'g1'], 6, 4)]));
   eq(r.find((x) => x.key === 'm3').game, 1000); eq(r.find((x) => x.key === 'm1').game, 0);
@@ -28,6 +28,13 @@ test('월별 합계: 사람별·전체', () => {
   const t = feeTotals(ss, 'month');
   eq(t.map((p) => p.period), ['2026-11', '2026-12']);
   const dec = t[1];
-  eq(dec.people.find((x) => x.key === 'm3'), { key: 'm3', memberId: 'm3', guestName: null, losses: 1, loves: 1, game: 6000, commentLate: 0, meetingLate: 3000, total: 9000 });
+  eq(dec.people.find((x) => x.key === 'm3'), { key: 'm3', memberId: 'm3', guestName: null, losses: 1, loves: 1, game: 6000, commentLate: 0, meetingLate: 3000, noShow: 0, total: 9000 });
   eq(dec.total, 6000 + 6000 + 1000 + 1000 + 3000);
 });
+
+test('불참 3,000원', () => {
+  const s = S('2026-12-19', []); s.attendees[1].absent = true;
+  const r = sessionFees(s).find((x) => x.key === 'm2'); eq([r.noShow, r.total], [3000, 3000]);
+});
+test('불참 요금', () => eq(FEES.noShow, 3000));
+test('기간 합계에 불참 포함', () => { const s = S('2026-12-19', []); s.attendees[0].absent = true; eq(feeTotals([s], 'day')[0].people.find((x) => x.key === 'm1').noShow, 3000); });

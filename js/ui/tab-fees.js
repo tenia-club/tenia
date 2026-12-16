@@ -9,13 +9,13 @@ const periodLabel = (p, kind) => (kind === 'day' ? dateLabel(p) : kind === 'mont
 export function render(root, state, app) {
   state.feeKind = state.feeKind || 'day';
   const kind = state.feeKind;
-  const sessions = state.sessions.filter((s) => s.attendees?.length && (s.rounds.some((r) => r.matches.some((m) => m.score)) || Object.keys(s.lateFees || {}).length));
+  const sessions = state.sessions.filter((s) => s.attendees?.length && (s.rounds.some((r) => r.matches.some((m) => m.score)) || Object.keys(s.lateFees || {}).length || s.attendees.some((a) => a.absent)));
   const byId = new Map(state.members.map((m) => [m.id, m]));
 
   root.append(h('div', { class: 'row', style: { marginBottom: '16px' } },
     h('div', { class: 'seg' }, KINDS.map(([k, label]) => h('button', { class: k === kind ? 'on' : '', onclick: () => { state.feeKind = k; state.feePeriod = null; app.rerender(); } }, label))),
     h('div', { class: 'spacer' }),
-    h('span', { class: 'muted' }, `지면 ${won(FEES.loss)} · 6:0(러브)로 지면 ${won(FEES.love)} · 댓글지각 ${won(FEES.commentLate)} · 정모지각 ${won(FEES.meetingLate)}`)));
+    h('span', { class: 'muted' }, `지면 ${won(FEES.loss)} · 6:0(러브)로 지면 ${won(FEES.love)} · 댓글지각 ${won(FEES.commentLate)} · 정모지각 ${won(FEES.meetingLate)} · 불참 ${won(FEES.noShow)}`)));
 
   if (!sessions.length) { root.append(h('p', { class: 'empty' }, '점수가 들어간 모임이 생기면 게임비가 계산돼요')); return; }
 
@@ -44,21 +44,31 @@ export function render(root, state, app) {
     : h('td', { class: 'num' }, won(amount));
 
   const nameOf = (r) => (r.memberId ? byId.get(r.memberId)?.name ?? '(탈퇴)' : r.guestName);
-  const people = [...sel.people].sort((a, b) => b.total - a.total || nameOf(a).localeCompare(nameOf(b), 'ko'));
+  // 순서는 게임비(진 경기)로만 정한다. 지각비·불참 벌금은 순서에 영향 없음
+  const people = [...sel.people].sort((a, b) => b.game - a.game || b.losses - a.losses || nameOf(a).localeCompare(nameOf(b), 'ko'));
   const sum = (f) => people.reduce((n, x) => n + x[f], 0);
   root.append(h('div', { class: 'panel' },
     h('div', { class: 'panel-head' }, h('h2', {}, `${periodLabel(sel.period, kind)} 게임비 · 합계 ${won(sel.total)}`),
       daySession ? h('span', { class: 'muted' }, '지각비 칸을 누르면 넣고 뺄 수 있어요') : null),
     h('table', { class: 'list' },
-      h('thead', {}, h('tr', {}, ['이름', '진 경기', '러브', '게임비', '댓글지각', '정모지각', '합계'].map((t, i) => h('th', { class: i ? 'num' : '' }, t)))),
-      h('tbody', {}, people.map((r) => h('tr', { class: r.total ? '' : 'dim' },
+      h('thead', {}, h('tr', {}, ['순위', '이름', '진 경기', '러브', '게임비', '댓글지각', '정모지각', '불참', '합계'].map((t, i) => h('th', { class: i > 1 ? 'num' : '' }, t)))),
+      h('tbody', {}, people.map((r, i) => h('tr', { class: r.total ? '' : 'dim' },
+        h('td', { class: 'muted' }, r.game ? `${feeRank(people, i)}위` : '-'),
         h('td', {}, h('b', {}, nameOf(r))),
         h('td', { class: 'num' }, r.losses || '-'), h('td', { class: 'num' }, r.loves || '-'),
         h('td', { class: 'num' }, won(r.game)),
         lateCell(r, 'commentLate', r.commentLate), lateCell(r, 'meetingLate', r.meetingLate),
+        h('td', { class: 'num' }, won(r.noShow)),
         h('td', { class: 'num' }, h('b', {}, won(r.total)))))),
       h('tfoot', {}, h('tr', {},
-        h('td', {}, h('b', {}, '합계')), h('td', { class: 'num' }, sum('losses')), h('td', { class: 'num' }, sum('loves')),
-        h('td', { class: 'num' }, won(sum('game'))), h('td', { class: 'num' }, won(sum('commentLate'))), h('td', { class: 'num' }, won(sum('meetingLate'))),
+        h('td', {}), h('td', {}, h('b', {}, '합계')), h('td', { class: 'num' }, sum('losses')), h('td', { class: 'num' }, sum('loves')),
+        h('td', { class: 'num' }, won(sum('game'))), h('td', { class: 'num' }, won(sum('commentLate'))), h('td', { class: 'num' }, won(sum('meetingLate'))), h('td', { class: 'num' }, won(sum('noShow'))),
         h('td', { class: 'num' }, h('b', {}, won(sel.total))))))));
+}
+
+// 게임비가 같으면 같은 순위
+function feeRank(rows, i) {
+  let k = i;
+  while (k > 0 && rows[k - 1].game === rows[i].game) k--;
+  return k + 1;
 }

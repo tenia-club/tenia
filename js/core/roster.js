@@ -13,7 +13,7 @@ export function guestRoster(sessions) {
   for (const s of [...sessions].sort((a, b) => a.date.localeCompare(b.date))) {
     const seen = new Set();
     for (const a of s.attendees || []) {
-      if (a.memberId || !a.guestName || seen.has(a.guestName)) continue;
+      if (a.memberId || !a.guestName || a.absent || seen.has(a.guestName)) continue;
       seen.add(a.guestName);
       const g = map.get(a.guestName) || { name: a.guestName, visits: 0, lastDate: null, grade: 'B', gender: 'M' };
       g.visits++; g.lastDate = s.date; g.grade = a.guestGrade || g.grade; g.gender = a.guestGender || g.gender;

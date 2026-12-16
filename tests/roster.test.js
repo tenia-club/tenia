@@ -19,3 +19,4 @@ test('상태: 기본은 정회원', () => eq(memberStatus({ id: 'm1', active: tr
 test('상태: 휴회', () => eq(memberStatus({ id: 'm1', active: true, status: 'paused' }), 'paused'));
 test('상태: 예전 탈퇴(active=false)는 탈퇴', () => eq(memberStatus({ id: 'm1', active: false }), 'left'));
 test('상태 이름', () => eq([STATUS_LABEL.regular, STATUS_LABEL.paused, STATUS_LABEL.left], ['정회원', '휴회회원', '탈퇴']));
+test('불참한 게스트는 방문으로 안 셈', () => eq(guestRoster([S('2026-12-05', [{ ...g('g1', '김민수G'), absent: true }])]), []));

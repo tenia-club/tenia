@@ -1,5 +1,5 @@
-// 게임비: 지면 1,000원, 6:0(러브)으로 지면 6,000원, 댓글지각 3,000원, 정모지각 3,000원
-export const FEES = { loss: 1000, love: 6000, commentLate: 3000, meetingLate: 3000 };
+// 게임비: 지면 1,000원, 6:0(러브)으로 지면 6,000원, 댓글지각 3,000원, 정모지각 3,000원, 참가했다가 불참 3,000원
+export const FEES = { loss: 1000, love: 6000, commentLate: 3000, meetingLate: 3000, noShow: 3000 };
 
 const keyOf = (a) => (a.memberId ? a.memberId : 'guest:' + a.guestName);
 
@@ -8,11 +8,11 @@ export function sessionFees(session) {
   const rows = new Map();
   const row = (a) => {
     const key = keyOf(a);
-    if (!rows.has(key)) rows.set(key, { key, memberId: a.memberId || null, guestName: a.memberId ? null : a.guestName, losses: 0, loves: 0, game: 0, commentLate: 0, meetingLate: 0, total: 0 });
+    if (!rows.has(key)) rows.set(key, { key, memberId: a.memberId || null, guestName: a.memberId ? null : a.guestName, losses: 0, loves: 0, game: 0, commentLate: 0, meetingLate: 0, noShow: 0, total: 0 });
     return rows.get(key);
   };
   const byPid = new Map(session.attendees.map((a) => [a.pid, a]));
-  session.attendees.forEach(row);
+  session.attendees.forEach((a) => { const x = row(a); if (a.absent) x.noShow += FEES.noShow; });
   for (const r of session.rounds || []) for (const m of r.matches) {
     if (!m.score || m.score.a === m.score.b) continue;
     const [loser, lg] = m.score.a < m.score.b ? [m.a, m.score.a] : [m.b, m.score.b];
@@ -31,7 +31,7 @@ export function sessionFees(session) {
     if (f.comment) x.commentLate += FEES.commentLate;
     if (f.meeting) x.meetingLate += FEES.meetingLate;
   }
-  for (const x of rows.values()) x.total = x.game + x.commentLate + x.meetingLate;
+  for (const x of rows.values()) x.total = x.game + x.commentLate + x.meetingLate + x.noShow;
   return [...rows.values()];
 }
 
@@ -47,8 +47,8 @@ export function feeTotals(sessions, kind) {
     if (!map.has(k)) map.set(k, new Map());
     const people = map.get(k);
     for (const x of sessionFees(s)) {
-      const y = people.get(x.key) || { ...x, losses: 0, loves: 0, game: 0, commentLate: 0, meetingLate: 0, total: 0 };
-      for (const f of ['losses', 'loves', 'game', 'commentLate', 'meetingLate', 'total']) y[f] += x[f];
+      const y = people.get(x.key) || { ...x, losses: 0, loves: 0, game: 0, commentLate: 0, meetingLate: 0, noShow: 0, total: 0 };
+      for (const f of ['losses', 'loves', 'game', 'commentLate', 'meetingLate', 'noShow', 'total']) y[f] += x[f];
       people.set(x.key, y);
     }
   }
