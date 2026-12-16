@@ -25,13 +25,18 @@ export function render(root, state, app) {
   const periods = feeTotals(sessions, kind, state.members);
   const sel = periods.find((p) => p.period === state.feePeriod) || periods[periods.length - 1];
   const chipText = (p) => [`${periodLabel(p.period, kind)} · ${won(p.total)}`, p.unpaid ? h('small', { class: 'chip-unpaid' }, ` 미납 ${won(p.unpaid)}`) : null];
-  // 일별은 고른 날만 보이고, 눌러서 다른 날을 고른다
-  if (kind === 'day') root.append(h('div', { class: 'row', style: { marginBottom: '12px' } },
-    h('button', { class: 'date-pick', onclick: async () => {
-      const v = await pickOption({ title: '날짜 고르기', columns: 3, options: [...periods].reverse().map((p) => ({ value: p.period, label: `${periodLabel(p.period, kind)} · ${won(p.total)}` + (p.unpaid ? ` (미납 ${won(p.unpaid)})` : ''), primary: p.period === sel.period })) });
-      if (v) { state.feePeriod = v; app.rerender(); }
-    } }, '📅 ', ...chipText(sel), h('span', { class: 'caret' }, ' ▾')),
-    h('span', { class: 'muted' }, `모임 ${periods.length}번`)));
+  // 일별은 고른 날이 있는 달(한 달분)만 버튼으로 보이고, 나머지는 "다른 날짜"에서 고른다(날짜만 표시)
+  if (kind === 'day') {
+    const month = sel.period.slice(0, 7);
+    const shown = periods.filter((p) => p.period.startsWith(month));
+    const others = periods.length > shown.length;
+    root.append(h('div', { class: 'row', style: { marginBottom: '12px' } },
+      ...shown.map((p) => h('button', { class: 'chip' + (p.period === sel.period ? ' on' : ''), onclick: () => { state.feePeriod = p.period; app.rerender(); } }, ...chipText(p))),
+      others ? h('button', { class: 'chip date-more', onclick: async () => {
+        const v = await pickOption({ title: '날짜 고르기', columns: 4, options: [...periods].reverse().map((p) => ({ value: p.period, label: periodLabel(p.period, kind), primary: p.period === sel.period })) });
+        if (v) { state.feePeriod = v; app.rerender(); }
+      } }, '📅 다른 날짜 ▾') : null));
+  }
   else root.append(h('div', { class: 'row', style: { marginBottom: '12px' } }, periods.map((p) =>
     h('button', { class: 'chip' + (p.period === sel.period ? ' on' : ''), onclick: () => { state.feePeriod = p.period; app.rerender(); } },
       ...chipText(p)))));
