@@ -52,3 +52,5 @@ test('regenerate: 세션 방식 유지', () => {
   const r = regenerate(s, P, ps.map((p) => p.pid), 5);
   ok(allMatches(r).every((m) => sides[m.a[0]] === sides[m.a[1]] && sides[m.a[0]] !== sides[m.b[0]]));
 });
+test('레벨별: 1코트 A조, 2코트 B조, 3코트 C조 고정', () => { const r = levelGen(levels(8, 6, 6)); ok(r.rounds.every((x) => x.matches.every((m) => m.court === ' ABC'.indexOf(m.group)))); });
+test('레벨별: C조가 4명 미만이면 3코트는 비고 1·2코트는 그대로', () => { const r = levelGen(levels(8, 6, 3)); ok(r.rounds.every((x) => x.matches.map((m) => m.court + m.group).join() === '1A,2B')); });

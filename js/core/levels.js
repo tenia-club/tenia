@@ -1,0 +1,76 @@
+// 레벨별 대진의 승급·강등
+// 규칙: 레벨마다 최다승 1명은 한 레벨 위로, 최다패 1명은 한 레벨 아래로.
+//   최다승·최다패가 여럿이면 승점(득실차)으로, 그것도 같으면 승급은 나이 많은 사람, 강등은 나이 어린 사람.
+//   게스트는 대상이 아니다. 결과는 다음 레벨별 모임부터 반영된다.
+const LEVELS = ['A', 'B', 'C'];
+const up = (L) => LEVELS[Math.max(0, LEVELS.indexOf(L) - 1)];
+const down = (L) => LEVELS[Math.min(2, LEVELS.indexOf(L) + 1)];
+
+// 그날 사람별 승·패·딴 게임·잃은 게임·득실
+export function dayRecord(session) {
+  const rec = new Map((session.attendees || []).map((a) => [a.pid, { wins: 0, losses: 0, gamesFor: 0, gamesAgainst: 0, diff: 0 }]));
+  const get = (p) => { if (!rec.has(p)) rec.set(p, { wins: 0, losses: 0, gamesFor: 0, gamesAgainst: 0, diff: 0 }); return rec.get(p); };
+  for (const r of session.rounds || []) for (const m of r.matches) {
+    if (!m.score) continue;
+    for (const [team, gf, ga] of [[m.a, m.score.a, m.score.b], [m.b, m.score.b, m.score.a]]) {
+      for (const p of team) {
+        if (!p) continue;
+        const x = get(p);
+        x.gamesFor += gf; x.gamesAgainst += ga; x.diff = x.gamesFor - x.gamesAgainst;
+        if (gf > ga) x.wins++; else if (ga > gf) x.losses++;
+      }
+    }
+  }
+  return rec;
+}
+
+// levelOf: pid → 레벨, birthYear: pid → 출생연도(작을수록 나이 많음)
+export function autoMoves(session, levelOf, birthYear = {}) {
+  const rec = dayRecord(session);
+  const out = {};
+  const year = (p) => birthYear[p] ?? null;
+  for (const L of LEVELS) {
+    const cands = (session.attendees || []).filter((a) => a.memberId && !a.absent && levelOf[a.pid] === L)
+      .map((a) => ({ pid: a.pid, ...rec.get(a.pid) })).filter((x) => x.wins + x.losses > 0);
+    let u = null, d = null;
+    if (L !== 'A') {
+      const s = [...cands].sort((x, y) => y.wins - x.wins || y.diff - x.diff || (year(x.pid) ?? 1e9) - (year(y.pid) ?? 1e9) || x.pid.localeCompare(y.pid));
+      if (s[0]?.wins > 0) u = s[0].pid;
+    }
+    if (L !== 'C') {
+      const s = cands.filter((x) => x.pid !== u).sort((x, y) => y.losses - x.losses || x.diff - y.diff || (year(y.pid) ?? -1e9) - (year(x.pid) ?? -1e9) || x.pid.localeCompare(y.pid));
+      if (s[0]?.losses > 0) d = s[0].pid;
+    }
+    out[L] = { up: u, down: d };
+  }
+  return out;
+}
+
+// 수기 입력(session.levelMoves)이 있으면 그것을 쓴다. 'none'은 "없음"
+export function finalMoves(session, levelOf, birthYear = {}) {
+  const auto = autoMoves(session, levelOf, birthYear);
+  const manual = session.levelMoves || {};
+  const pick = (v, a) => (v === undefined ? a : v === 'none' ? null : v);
+  return Object.fromEntries(LEVELS.map((L) => [L, { up: pick(manual[L]?.up, auto[L].up), down: pick(manual[L]?.down, auto[L].down) }]));
+}
+
+// date 당일 시작 시점의 회원 레벨. 그 전 레벨별 모임의 승급·강등을 차례로 반영
+export function memberLevels(members, sessions, date, fallback = {}) {
+  const levels = {};
+  const byId = new Map(members.map((m) => [m.id, m]));
+  members.forEach((m) => { levels[m.id] = m.levelBase || fallback[m.id] || 'B'; });
+  const years = Object.fromEntries(members.filter((m) => m.birthYear).map((m) => [m.id, m.birthYear]));
+  const past = sessions.filter((s) => s.mode === 'level' && s.date < date).sort((a, b) => a.date.localeCompare(b.date));
+  for (const s of past) {
+    const levelOf = { ...levels };
+    s.attendees.forEach((a) => { if (!a.memberId) levelOf[a.pid] = a.guestGrade || 'B'; });
+    const moves = finalMoves(s, levelOf, years);
+    const apply = (pid, fn) => {
+      const m = byId.get(pid);
+      if (!m || (m.levelBaseDate && m.levelBaseDate >= s.date)) return;
+      levels[pid] = fn(levels[pid]);
+    };
+    for (const L of LEVELS) { if (moves[L].up) apply(moves[L].up, up); if (moves[L].down) apply(moves[L].down, down); }
+  }
+  return levels;
+}

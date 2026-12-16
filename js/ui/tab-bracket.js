@@ -7,6 +7,7 @@ import { validateScore } from '../core/score.js';
 import { cumulativeStats } from '../core/stats.js';
 import { rankMembers, gradesFromRanking } from '../core/ranking.js';
 import { guestRoster, memberStatus, isFemale } from '../core/roster.js';
+import { dayRecord, autoMoves, finalMoves, memberLevels } from '../core/levels.js';
 import { DEFAULT_CELLS, newSession, pickCurrentSession, applySlotPick, remapRounds, setAttendeeTime, applyExclusions, carryExclusions, toggleExclusion, orientTeams } from '../core/session-ops.js';
 
 // ── 모임(세션) ─────────────────────────────────────
@@ -23,13 +24,22 @@ function gradeContext(session, state) {
   return { grades: gradesFromRanking(ranked), order: ranked.map((r) => r.memberId) };
 }
 
+// 레벨별 모임의 회원 레벨: 처음엔 첫 레벨별 모임 시점의 등급(또는 회원명단에서 정한 기본 레벨),
+// 그 뒤로는 앞선 레벨별 모임의 승급·강등을 차례로 반영
+export function levelsFor(session, state) {
+  const first = [...state.sessions.filter((x) => x.mode === 'level').map((x) => x.date), session.date].sort()[0];
+  const fallback = gradeContext({ id: null, date: first }, state).grades;
+  return memberLevels(state.members, state.sessions.filter((x) => x.id !== session.id), session.date, fallback);
+}
+
 function playersFor(session, state) {
   const times = timesOf(session);
   const { grades, order } = gradeContext(session, state);
+  const levels = session.mode === 'level' ? levelsFor(session, state) : null;
   const byId = new Map(state.members.map((m) => [m.id, m]));
   const players = session.attendees.map((a) => {
     const m = a.memberId ? byId.get(a.memberId) : null;
-    const grade = session.grades[a.pid] || (m ? grades[m.id] || 'B' : a.guestGrade || 'B');
+    const grade = levels && m ? levels[m.id] : session.grades[a.pid] || (m ? grades[m.id] || 'B' : a.guestGrade || 'B');
     return { pid: a.pid, grade, gender: isFemale(a, m) ? 'F' : 'M', side: a.team, avail: a.absent ? times.map(() => false) : availableRounds(a, times) };
   });
   const rankOrder = [...order.filter((id) => session.attendees.some((a) => a.pid === id)), ...session.attendees.filter((a) => !a.memberId).map((a) => a.pid)];
@@ -71,6 +81,7 @@ export async function render(root, state, app) {
   const ctxBase = checkContext(s, state);
   if (s.mode === 'team') root.append(teamBoard(s));
   s.rounds.forEach((r, ri) => root.append(roundView(s, r, ri, ri === nowIdx, ctxBase, state, app, nameOf)));
+  if (s.mode === 'level') root.append(levelPanel(s, state, app, nameOf));
   if (nowIdx >= 0 && nowIdx < s.rounds.length && state.scrolledFor !== s.id) {
     state.scrolledFor = s.id;
     setTimeout(() => root.querySelector('.round.now')?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 50);
@@ -180,13 +191,15 @@ function attendeePanel(s, state, app, nameOf) {
     h('button', { class: 'secondary', onclick: toggle }, open ? '접기 ▴' : '펼치기 ▾'));
   if (!open) return h('div', { class: 'panel' }, head);
   const grid = h('div', { class: 'attendee-grid' });
+  const rec = s.mode !== 'team' ? dayRecord(s) : null;
+  const recLine = (pid) => { const r = rec?.get(pid); return r && r.wins + r.losses ? h('span', { class: 'day-rec' }, `${r.wins}승 ${r.losses}패 · ${r.gamesFor}게임`) : null; };
   for (let i = 0; i < cells; i++) {
     const a = s.attendees[i];
     if (a) {
       const note = a.arrive ? `늦참 ${a.arrive}~` : a.leave ? `~${a.leave} 조퇴` : '';
       const note2 = a.arrive && a.leave ? ` · ~${a.leave} 조퇴` : '';
       grid.append(h('button', { class: 'att-cell filled' + (a.absent ? ' absent' : ''), onclick: () => attendeeMenu(s, a, state, app, nameOf) },
-        h('span', {}, a.absent ? h('span', { class: 'late-mark' }, '불참') : null, lateMark(s, a.pid), s.mode === 'team' && a.team ? h('span', { class: 'side side-' + a.team }, SIDE_LABEL[a.team]) : null, nameOf.el(a.pid), note ? h('span', { class: 'note' }, note + note2) : null),
+        h('span', {}, a.absent ? h('span', { class: 'late-mark' }, '불참') : null, lateMark(s, a.pid), s.mode === 'team' && a.team ? h('span', { class: 'side side-' + a.team }, SIDE_LABEL[a.team]) : null, nameOf.el(a.pid), note ? h('span', { class: 'note' }, note + note2) : null, recLine(a.pid)),
         h('span', { class: 'clock', onclick: (e) => { e.stopPropagation(); timeMenu(s, a, state, app, nameOf); } }, '⏰')));
     } else grid.append(h('button', { class: 'att-cell empty-cell', onclick: () => addAttendees(s, state, app) }, '+ 이름'));
   }
@@ -529,5 +542,44 @@ async function editSlot(s, r, ri, m, team, i, state, app, nameOf) {
   if (out.touchedScored && !(await confirmDialog(`${nameOf(v)} 님이 있던 경기에는 점수가 있어요. 맞바꾸면 그 점수가 다른 사람 기록이 돼요. 계속할까요?`, '맞바꾸기'))) return;
   s.rounds[ri] = out.round;
   recomputeRest(s);
+  await save(s, app);
+}
+
+// ── 레벨별: 코트(조)마다 승급·강등 ──────────────────────
+const LV = ['A', 'B', 'C'];
+function levelPanel(s, state, app, nameOf) {
+  const levelOf = Object.fromEntries(playersFor(s, state).players.map((p) => [p.pid, p.grade]));
+  const years = Object.fromEntries(state.members.filter((m) => m.birthYear).map((m) => [m.id, m.birthYear]));
+  const auto = autoMoves(s, levelOf, years);
+  const fin = finalMoves(s, levelOf, years);
+  const rec = dayRecord(s);
+  const recText = (pid) => { const r = rec.get(pid); return r ? `${r.wins}승 ${r.losses}패 · 득실 ${r.diff > 0 ? '+' : ''}${r.diff}` : ''; };
+  const cell = (L, kind) => {
+    if ((L === 'A' && kind === 'up') || (L === 'C' && kind === 'down')) return h('div', { class: 'lv-cell none' }, kind === 'up' ? '▲ 승급 —' : '▼ 강등 —');
+    const manual = s.levelMoves?.[L]?.[kind] !== undefined;
+    const pid = fin[L][kind];
+    return h('button', { class: 'lv-cell ' + kind + (manual ? ' manual' : ''), onclick: () => pickMove(s, L, kind, levelOf, auto, recText, nameOf, app) },
+      h('span', { class: 'lv-kind' }, kind === 'up' ? `▲ 승급 → ${LV[LV.indexOf(L) - 1]}조` : `▼ 강등 → ${LV[LV.indexOf(L) + 1]}조`),
+      h('b', {}, pid ? nameOf(pid) : '없음'),
+      h('small', {}, (pid ? recText(pid) + ' · ' : '') + (manual ? '수기' : '자동')));
+  };
+  return h('div', { class: 'panel level-moves' },
+    h('div', { class: 'panel-head' }, h('h2', {}, '승급 · 강등'), h('span', { class: 'muted' }, '다음 레벨별 모임부터 자동으로 반영돼요. 눌러서 직접 바꿀 수 있어요')),
+    ...LV.map((L, i) => h('div', { class: 'lv-row' }, h('div', { class: 'lv-court' }, h('b', {}, `${i + 1}코트`), h('span', { class: 'tag group' }, `${L}조`)), cell(L, 'up'), cell(L, 'down'))),
+    h('p', { class: 'muted small' }, '최다승은 한 레벨 위로, 최다패는 한 레벨 아래로. 같으면 득실차, 그래도 같으면 승급은 나이 많은 사람·강등은 나이 어린 사람(회원명단의 출생연도). 게스트는 대상이 아니에요.'));
+}
+
+async function pickMove(s, L, kind, levelOf, auto, recText, nameOf, app) {
+  const people = s.attendees.filter((a) => a.memberId && !a.absent && levelOf[a.pid] === L);
+  const a = auto[L][kind];
+  const v = await pickOption({ title: `${L}조 ${kind === 'up' ? '승급' : '강등'}`, columns: 3, options: [
+    { value: '__auto', label: `자동 (${a ? nameOf(a) : '없음'})` }, { value: 'none', label: '없음' },
+    ...people.map((p) => ({ value: p.pid, label: `${nameOf(p.pid)} · ${recText(p.pid) || '경기 없음'}` }))] });
+  if (!v) return;
+  const moves = { ...(s.levelMoves || {}) };
+  const row = { ...(moves[L] || {}) };
+  if (v === '__auto') delete row[kind]; else row[kind] = v;
+  moves[L] = row;
+  s.levelMoves = moves;
   await save(s, app);
 }

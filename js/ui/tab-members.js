@@ -5,6 +5,8 @@ import { pickOption, confirmDialog, promptText, toast } from './picker.js';
 import { hashPin, isValidPin } from '../core/pin.js';
 import { cumulativeStats } from '../core/stats.js';
 import { rankMembers, gradesFromRanking } from '../core/ranking.js';
+import { levelsFor } from './tab-bracket.js';
+import { todayISO } from '../core/time.js';
 
 export async function render(root, state, app) {
   if (!state.unlocked) return renderPin(root, state, app);
@@ -61,16 +63,19 @@ function renderList(root, state, app) {
   const members = [...state.members].sort((a, b) => STATUS_ORDER[memberStatus(a)] - STATUS_ORDER[memberStatus(b)] || a.name.localeCompare(b.name, 'ko'));
   const count = (k) => members.filter((m) => memberStatus(m) === k).length;
   const guests = guestRoster(state.sessions);
+  const levels = levelsFor({ id: null, date: '9999-12-31', mode: 'level' }, state);
   root.append(h('div', { class: 'panel' },
     h('div', { class: 'panel-head' }, h('h2', {}, `회원명단 · 정회원 ${count('regular')}명` + (count('paused') ? ` · 휴회회원 ${count('paused')}명` : '')), h('div', { class: 'spacer' }),
       h('button', { class: 'secondary', onclick: () => addMany(state, app) }, '여러 명 추가'),
       h('button', { class: 'primary', onclick: () => addOne(state, app) }, '+ 회원 추가')),
     members.length === 0 ? h('p', { class: 'empty' }, '아직 회원이 없어요. "+ 회원 추가"를 눌러 시작하세요.') :
     h('table', { class: 'list' },
-      h('thead', {}, h('tr', {}, h('th', {}, '이름'), h('th', {}, '연락처'), h('th', {}, '상태'), h('th', {}, ''))),
+      h('thead', {}, h('tr', {}, h('th', {}, '이름'), h('th', {}, '연락처'), h('th', {}, '레벨'), h('th', {}, '출생연도'), h('th', {}, '상태'), h('th', {}, ''))),
       h('tbody', {}, members.map((m) => { const st = memberStatus(m); return h('tr', { class: st === 'left' ? 'dim' : '' },
         h('td', {}, h('b', {}, m.name)),
         h('td', {}, contactCell(m)),
+        h('td', {}, h('span', { class: 'tag group' }, `${levels[m.id] || 'B'}조`), m.levelBase ? h('small', { class: 'muted' }, ' 직접') : null),
+        h('td', { class: 'muted' }, m.birthYear ? String(m.birthYear) : '-'),
         h('td', {}, h('span', { class: 'tag status-' + st }, STATUS_LABEL[st])),
         h('td', { class: 'num' }, h('button', { class: 'chip', onclick: () => editMember(m, state, app) }, '수정'))); })))),
   h('div', { class: 'panel' },
@@ -117,11 +122,25 @@ async function addMany(state, app) {
 
 async function editMember(m, state, app) {
   const act = await pickOption({ title: m.name, columns: 3, options: [
-    { value: 'name', label: '이름 바꾸기' }, { value: 'phone', label: '연락처' }, { value: 'status', label: '상태 바꾸기' }] });
+    { value: 'name', label: '이름 바꾸기' }, { value: 'phone', label: '연락처' }, { value: 'status', label: '상태 바꾸기' },
+    { value: 'birth', label: '출생연도' }, { value: 'level', label: '레벨 직접 정하기' }] });
   if (!act) return;
   const next = { ...m };
   if (act === 'name') { const v = await promptText({ title: '새 이름', value: m.name }); if (!v) return; next.name = v; }
   if (act === 'phone') { const v = await promptText({ title: '연락처', value: m.phone }); if (v == null) return; next.phone = v; }
+  if (act === 'birth') {
+    const v = await promptText({ title: `${m.name} · 출생연도 (예: 1975)`, value: m.birthYear ? String(m.birthYear) : '' });
+    if (v == null) return;
+    const y = Number(v.trim());
+    if (v.trim() && !(Number.isInteger(y) && y > 1900 && y < 2100)) { toast('네 자리 연도로 넣어 주세요'); return; }
+    next.birthYear = v.trim() ? y : null;
+  }
+  if (act === 'level') {
+    const v = await pickOption({ title: `${m.name} · 레벨 (오늘부터 이 레벨로 시작, 다음 승급·강등부터 다시 반영)`, columns: 4, options: [
+      ...['A', 'B', 'C'].map((k) => ({ value: k, label: `${k}조`, primary: k === m.levelBase })), { value: '__clear', label: '자동(등급 기준)' }] });
+    if (!v) return;
+    if (v === '__clear') { delete next.levelBase; delete next.levelBaseDate; } else { next.levelBase = v; next.levelBaseDate = todayISO(); }
+  }
   if (act === 'status') {
     const cur = memberStatus(m);
     const v = await pickOption({ title: `${m.name} · 상태`, columns: 3, options: ['regular', 'paused', 'left'].map((k) => ({ value: k, label: STATUS_LABEL[k], primary: k === cur })) });

@@ -133,7 +133,7 @@ function attempt(input, seed) {
     const pushRound = (matches, chosen, extra = {}) => {
       const round = {
         index: ri, time, locked: false,
-        matches: matches.map((m, i) => ({ court: i + 1, a: m.a, b: m.b, score: null, ...(m.group ? { group: m.group } : {}) })),
+        matches: matches.map((m, i) => ({ court: m.court ?? i + 1, a: m.a, b: m.b, score: null, ...(m.group ? { group: m.group } : {}) })),
         rest: players.map((p) => p.pid).filter((p) => !chosen.includes(p)),
       };
       for (const m of round.matches) cost += matchCost(m.a, m.b, ctx);
@@ -156,13 +156,17 @@ function attempt(input, seed) {
       avail.forEach((p) => (byLevel[ctx.grade[p]] || byLevel.B).push(p));
       const cnt = { A: 0, B: 0, C: 0 };
       const played = (g) => byLevel[g].reduce((n, p) => n + games[p], 0);
-      for (let t = 0; t < courts; t++) {
+      // 코트 3면 이상: 1코트 A조, 2코트 B조, 3코트 C조 고정. 남는 코트(4면부터)만 고르게 나눈다
+      const fixed = courts >= 3;
+      if (fixed) ['A', 'B', 'C'].forEach((g) => { if (byLevel[g].length >= 4) cnt[g] = 1; });
+      for (let t = fixed ? 3 : 0; t < courts; t++) {
         const cand = ['A', 'B', 'C'].filter((g) => byLevel[g].length >= 4 * (cnt[g] + 1));
         if (!cand.length) break;
         cand.sort((x, y) => (played(x) + 4 * cnt[x]) / byLevel[x].length - (played(y) + 4 * cnt[y]) / byLevel[y].length);
         cnt[cand[0]]++;
       }
       const matches = [], chosen = [];
+      let extraCourt = 4;
       for (const g of ['A', 'B', 'C']) {
         const n = byLevel[g].length;
         if (!n) continue;
@@ -170,8 +174,9 @@ function attempt(input, seed) {
         if (!cnt[g]) continue;
         const cg = order(byLevel[g]).slice(0, 4 * cnt[g]);
         chosen.push(...cg);
-        arrangeRound(cg, cnt[g], 0, ctx, rng, null).forEach((m) => matches.push({ ...m, group: g }));
+        arrangeRound(cg, cnt[g], 0, ctx, rng, null).forEach((m, j) => matches.push({ ...m, group: g, ...(fixed ? { court: j === 0 ? ' ABC'.indexOf(g) : extraCourt++ } : {}) }));
       }
+      matches.sort((x, y) => (x.court ?? 0) - (y.court ?? 0));
       pushRound(matches, chosen, { small: ['A', 'B', 'C'].filter((g) => byLevel[g].length > 0 && byLevel[g].length < 4) });
       return;
     }
