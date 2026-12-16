@@ -28,7 +28,7 @@ test('월별 합계: 사람별·전체', () => {
   const t = feeTotals(ss, 'month');
   eq(t.map((p) => p.period), ['2026-11', '2026-12']);
   const dec = t[1];
-  eq(dec.people.find((x) => x.key === 'm3'), { key: 'm3', memberId: 'm3', guestName: null, losses: 1, loves: 1, game: 6000, commentLate: 0, meetingLate: 3000, noShow: 0, total: 9000 });
+  eq(dec.people.find((x) => x.key === 'm3'), { key: 'm3', memberId: 'm3', guestName: null, losses: 1, loves: 1, game: 6000, commentLate: 0, meetingLate: 3000, noShow: 0, total: 9000, paid: false, unpaid: 9000 });
   eq(dec.total, 6000 + 6000 + 1000 + 1000 + 3000);
 });
 
@@ -45,3 +45,17 @@ test('일괄 메시지: 제목·사람별·합계, 0원은 빼기', () => eq(fee
   '[테니아클럽] 12월 19일(토) 게임비\n\n강다은 11,000원 (진 경기 3 · 러브 1 · 댓글지각)\n\n합계 11,000원 · 1명'));
 test('각각 메시지: 항목별 금액', () => eq(personFeeMessage('12월 19일(토)', ROW, '강다은'),
   '[테니아클럽] 12월 19일(토) 게임비\n강다은님 11,000원\n- 게임비 8,000원 (진 경기 3 · 러브 1)\n- 댓글지각 3,000원'));
+
+test('납부 체크: 낸 사람은 미납 0', () => {
+  const s = S('2026-12-19', [M(['m1', 'm2'], ['m3', 'g1'], 6, 4)], { feePaid: { m3: true } });
+  const r = sessionFees(s);
+  eq([r.find((x) => x.key === 'm3').paid, r.find((x) => x.key === 'm3').unpaid], [true, 0]);
+  eq([r.find((x) => x.key === 'g1' || x.key === 'guest:김민수G').paid, r.find((x) => x.key === 'guest:김민수G').unpaid], [false, 1000]);
+});
+test('월별 미납: 안 낸 날만 더함', () => {
+  const a = S('2026-12-05', [M(['m1', 'm2'], ['m3', 'g1'], 6, 4)], { feePaid: { m3: true } });
+  const b = S('2026-12-12', [M(['m1', 'm2'], ['m3', 'g1'], 6, 0)]);
+  const p = feeTotals([a, b], 'month')[0];
+  eq([p.people.find((x) => x.key === 'm3').unpaid, p.unpaid], [6000, 6000 + 7000]);
+});
+test('게임비 0원인 사람은 미납 아님', () => eq(sessionFees(S('2026-12-19', [M(['m1', 'm2'], ['m3', 'g1'], 6, 4)])).find((x) => x.key === 'm1').unpaid, 0));

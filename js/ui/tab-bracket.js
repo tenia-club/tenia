@@ -153,9 +153,9 @@ function teamBoard(s) {
   const t = teamScore(s.rounds, sides);
   const lead = t.blue.wins === t.white.wins ? (t.blue.games === t.white.games ? '' : t.blue.games > t.white.games ? 'blue' : 'white') : t.blue.wins > t.white.wins ? 'blue' : 'white';
   return h('div', { class: 'panel team-board' },
-    h('div', { class: 'tb-side blue' + (lead === 'blue' ? ' lead' : '') }, h('span', {}, '청팀'), h('b', {}, `${t.blue.wins}승`), h('small', {}, `게임 ${t.blue.games}`)),
+    h('div', { class: 'tb-side blue' + (lead === 'blue' ? ' lead' : '') }, h('span', {}, '청팀'), h('b', {}, `${t.blue.wins}승`), h('small', {}, '게임 ', h('em', {}, t.blue.games))),
     h('div', { class: 'tb-vs' }, ':'),
-    h('div', { class: 'tb-side white' + (lead === 'white' ? ' lead' : '') }, h('span', {}, '백팀'), h('b', {}, `${t.white.wins}승`), h('small', {}, `게임 ${t.white.games}`)));
+    h('div', { class: 'tb-side white' + (lead === 'white' ? ' lead' : '') }, h('span', {}, '백팀'), h('b', {}, `${t.white.wins}승`), h('small', {}, '게임 ', h('em', {}, t.white.games))));
 }
 
 async function chooseSession(s, state, app) {
@@ -192,7 +192,7 @@ function attendeePanel(s, state, app, nameOf) {
   if (!open) return h('div', { class: 'panel' }, head);
   let grid = h('div', { class: 'attendee-grid' });
   const rec = dayRecord(s);
-  const recLine = (pid) => { const r = rec.get(pid); return r && r.wins + r.losses ? h('span', { class: 'day-rec' }, h('b', {}, `${r.wins}승 ${r.losses}패`), h('span', { class: 'pts' + (r.diff < 0 ? ' minus' : '') }, ptsText(r.diff)), h('small', {}, `${r.gamesFor}게임`)) : null; };
+  const recLine = (pid) => { const r = rec.get(pid); return r && r.wins + r.losses ? h('span', { class: 'day-rec' }, h('b', {}, `${r.wins}승 ${r.losses}패`), h('span', { class: 'pts' + (r.diff < 0 ? ' minus' : '') }, ptsText(r.diff))) : null; };
   for (let i = 0; i < cells; i++) {
     const a = s.attendees[i];
     if (a) {

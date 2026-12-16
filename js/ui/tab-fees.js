@@ -24,7 +24,7 @@ export function render(root, state, app) {
   const sel = periods.find((p) => p.period === state.feePeriod) || periods[periods.length - 1];
   root.append(h('div', { class: 'row', style: { marginBottom: '12px' } }, periods.map((p) =>
     h('button', { class: 'chip' + (p.period === sel.period ? ' on' : ''), onclick: () => { state.feePeriod = p.period; app.rerender(); } },
-      `${periodLabel(p.period, kind)} · ${won(p.total)}`))));
+      `${periodLabel(p.period, kind)} · ${won(p.total)}`, p.unpaid ? h('small', { class: 'chip-unpaid' }, ` 미납 ${won(p.unpaid)}`) : null))));
 
   // 일별이면 그날 모임에서 지각비를 눌러 넣고 뺄 수 있다
   const daySession = kind === 'day' ? sessions.find((s) => s.date === sel.period) : null;
@@ -51,6 +51,19 @@ export function render(root, state, app) {
     if (inBracket) toast('불참 처리했어요. 대진표에서 "다시 섞기"를 누르면 남은 라운드에서 빠져요', 4000);
     app.rerender();
   };
+  // 그날 낸 사람 체크
+  const togglePaid = async (row) => {
+    const pid = pidOf(row);
+    if (!pid) return;
+    daySession.feePaid = { ...(daySession.feePaid || {}) };
+    if (daySession.feePaid[pid]) delete daySession.feePaid[pid]; else daySession.feePaid[pid] = true;
+    app.keepScroll = true;
+    await app.saveSession(daySession);
+    app.rerender();
+  };
+  const payCell = (row) => !row.total ? h('td', {})
+    : daySession ? h('td', { class: 'num' }, h('button', { class: 'chip pay-toggle' + (row.paid ? ' paid' : ' unpaid'), onclick: () => togglePaid(row) }, row.paid ? '✓ 납부' : '미납'))
+    : h('td', { class: 'num' + (row.unpaid ? ' unpaid-amt' : '') }, row.unpaid ? won(row.unpaid) : '✓ 완납');
   const absentCell = (row) => daySession
     ? h('td', { class: 'num' }, h('button', { class: 'chip fee-toggle' + (row.noShow ? ' on' : ''), onclick: () => toggleAbsent(row) }, row.noShow ? won(row.noShow) : '+'))
     : h('td', { class: 'num' }, won(row.noShow));
@@ -63,12 +76,12 @@ export function render(root, state, app) {
   const people = [...sel.people].sort((a, b) => b.game - a.game || b.losses - a.losses || nameOf(a).localeCompare(nameOf(b), 'ko'));
   const sum = (f) => people.reduce((n, x) => n + x[f], 0);
   root.append(h('div', { class: 'panel' },
-    h('div', { class: 'panel-head' }, h('h2', {}, `${periodLabel(sel.period, kind)} 게임비 · 합계 ${won(sel.total)}`),
+    h('div', { class: 'panel-head' }, h('h2', {}, `${periodLabel(sel.period, kind)} 게임비 · 합계 ${won(sel.total)}`), sel.unpaid ? h('span', { class: 'tag bad big' }, `미납 ${won(sel.unpaid)}`) : sel.total ? h('span', { class: 'tag ok big' }, '모두 납부') : null,
       daySession ? h('span', { class: 'muted' }, '지각비·불참 칸을 누르면 넣고 뺄 수 있어요') : null,
       h('div', { class: 'spacer' }),
       sel.total ? h('button', { class: 'primary kakao', onclick: () => sendText(feeMessage(periodLabel(sel.period, kind), people, nameOf)) }, '카톡 일괄 보내기') : null),
     h('table', { class: 'list' },
-      h('thead', {}, h('tr', {}, ['순위', '이름', '진 경기', '러브', '게임비', '댓글지각', '정모지각', '불참', '합계', ''].map((t, i) => h('th', { class: i > 1 ? 'num' : '' }, t)))),
+      h('thead', {}, h('tr', {}, ['순위', '이름', '진 경기', '러브', '게임비', '댓글지각', '정모지각', '불참', '합계', daySession ? '납부' : '미납', ''].map((t, i) => h('th', { class: i > 1 ? 'num' : '' }, t)))),
       h('tbody', {}, people.map((r, i) => h('tr', { class: r.total ? '' : 'dim' },
         h('td', { class: 'muted' }, r.game ? `${feeRank(people, i)}위` : '-'),
         h('td', {}, h('b', {}, nameOf(r))),
@@ -77,11 +90,12 @@ export function render(root, state, app) {
         lateCell(r, 'commentLate', r.commentLate), lateCell(r, 'meetingLate', r.meetingLate),
         absentCell(r),
         h('td', { class: 'num' }, h('b', {}, won(r.total))),
+        payCell(r),
         h('td', { class: 'num' }, r.total ? h('button', { class: 'chip kakao', onclick: () => sendText(personFeeMessage(periodLabel(sel.period, kind), r, nameOf(r))) }, '보내기') : null)))),
       h('tfoot', {}, h('tr', {},
         h('td', {}), h('td', {}, h('b', {}, '합계')), h('td', { class: 'num' }, sum('losses')), h('td', { class: 'num' }, sum('loves')),
         h('td', { class: 'num' }, won(sum('game'))), h('td', { class: 'num' }, won(sum('commentLate'))), h('td', { class: 'num' }, won(sum('meetingLate'))), h('td', { class: 'num' }, won(sum('noShow'))),
-        h('td', { class: 'num' }, h('b', {}, won(sel.total))), h('td', {}))))));
+        h('td', { class: 'num' }, h('b', {}, won(sel.total))), h('td', { class: 'num' + (sel.unpaid ? ' unpaid-amt' : '') }, sel.unpaid ? `미납 ${won(sel.unpaid)}` : '✓'), h('td', {}))))));
 }
 
 // 게임비가 같으면 같은 순위

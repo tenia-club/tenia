@@ -3,7 +3,7 @@ export const FEES = { loss: 1000, love: 6000, commentLate: 3000, meetingLate: 30
 
 const keyOf = (a) => (a.memberId ? a.memberId : 'guest:' + a.guestName);
 
-// 한 모임의 사람별 게임비. session.lateFees = { pid: { comment: bool, meeting: bool } }
+// 한 모임의 사람별 게임비. session.lateFees = { pid: { comment: bool, meeting: bool } }, session.feePaid = { pid: true } (낸 사람)
 export function sessionFees(session) {
   const rows = new Map();
   const row = (a) => {
@@ -31,7 +31,12 @@ export function sessionFees(session) {
     if (f.comment) x.commentLate += FEES.commentLate;
     if (f.meeting) x.meetingLate += FEES.meetingLate;
   }
-  for (const x of rows.values()) x.total = x.game + x.commentLate + x.meetingLate + x.noShow;
+  const paidKeys = new Set(Object.entries(session.feePaid || {}).filter(([, v]) => v).map(([pid]) => byPid.get(pid)).filter(Boolean).map(keyOf));
+  for (const x of rows.values()) {
+    x.total = x.game + x.commentLate + x.meetingLate + x.noShow;
+    x.paid = paidKeys.has(x.key);
+    x.unpaid = x.paid ? 0 : x.total;
+  }
   return [...rows.values()];
 }
 
@@ -47,14 +52,15 @@ export function feeTotals(sessions, kind) {
     if (!map.has(k)) map.set(k, new Map());
     const people = map.get(k);
     for (const x of sessionFees(s)) {
-      const y = people.get(x.key) || { ...x, losses: 0, loves: 0, game: 0, commentLate: 0, meetingLate: 0, noShow: 0, total: 0 };
-      for (const f of ['losses', 'loves', 'game', 'commentLate', 'meetingLate', 'noShow', 'total']) y[f] += x[f];
+      const y = people.get(x.key) || { ...x, losses: 0, loves: 0, game: 0, commentLate: 0, meetingLate: 0, noShow: 0, total: 0, unpaid: 0 };
+      for (const f of ['losses', 'loves', 'game', 'commentLate', 'meetingLate', 'noShow', 'total', 'unpaid']) y[f] += x[f];
+      y.paid = y.unpaid === 0 && y.total > 0;
       people.set(x.key, y);
     }
   }
   return [...map.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([period, people]) => {
     const list = [...people.values()];
-    return { period, people: list, total: list.reduce((n, x) => n + x.total, 0) };
+    return { period, people: list, total: list.reduce((n, x) => n + x.total, 0), unpaid: list.reduce((n, x) => n + x.unpaid, 0) };
   });
 }
 

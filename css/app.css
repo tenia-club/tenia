@@ -258,3 +258,24 @@ p.small { font-size: 12px; }
 .team-col .attendee-grid { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
 .team-col .side { display: none; }
 .day-rec { white-space: nowrap; flex-wrap: wrap; }
+/* 게임비 납부·미납 */
+.pay-toggle { min-width: 76px; font-weight: 800; }
+.pay-toggle.paid { background: #e6effc; color: #1d4f9c; border-color: #8fb3e8; }
+.pay-toggle.unpaid { background: #fdecea; color: #b3261e; border-color: #efb9b3; }
+.unpaid-amt { color: #b3261e; font-weight: 800; }
+.tag.big { font-size: 14px; padding: 4px 10px; }
+.tag.ok { background: #e6effc; color: #1d4f9c; }
+.chip-unpaid { color: #b3261e; font-weight: 800; }
+/* 참가자 칸: 이름이 제일 크게, 승패·점수는 그 아래 */
+.att-cell.filled .nm { font-size: 21px; font-weight: 800; }
+.day-rec { font-size: 13px; }
+.day-rec b { font-size: 15px; }
+/* 청백전 점수판 크게 */
+.team-board { gap: 36px; padding: 18px; }
+.tb-side { padding: 14px 30px; gap: 16px; align-items: center; border-radius: 16px; }
+.tb-side span { font-size: 24px; font-weight: 900; }
+.tb-side b { font-size: 52px; font-weight: 900; line-height: 1; }
+.tb-side small { font-size: 20px; font-weight: 700; color: inherit; opacity: .8; }
+.tb-side small em { font-style: normal; font-size: 34px; font-weight: 900; }
+.tb-side.lead { outline-width: 3px; }
+.tb-vs { font-size: 40px; font-weight: 900; }
