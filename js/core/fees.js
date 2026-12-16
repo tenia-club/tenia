@@ -45,7 +45,7 @@ export function periodKey(date, kind) {
 }
 
 // 기간(일·월·연)별 합계: [{ period, people: [...], total, unpaid }] 과거 순서
-// members를 주면 선납(member.prepay = [{ date, amount }])을 그 뒤 모임 게임비에서 자동으로 뺀다.
+// members를 주면 선납(member.prepay = [{ date, amount }]): 잔액 = 선납 − 그 뒤 모임 게임비(마이너스면 그만큼 낼 돈).
 // 직접 낸 날(feePaid)은 빼지 않는다. 사람 줄에 prepayIn(그 기간에 넣은 선납)·fromPrepay(차감)·balance(기간 끝 잔액)
 const SUM = ['losses', 'loves', 'game', 'commentLate', 'meetingLate', 'noShow', 'total', 'unpaid', 'fromPrepay', 'prepayIn'];
 export function feeTotals(sessions, kind, members = []) {
@@ -77,10 +77,11 @@ export function feeTotals(sessions, kind, members = []) {
     const k = periodKey(s.date, kind);
     for (const x of sessionFees(s)) {
       x.fromPrepay = 0; x.prepayIn = 0;
-      const bal = x.memberId ? balance.get(x.memberId) || 0 : 0;
-      if (x.unpaid > 0 && bal > 0) {
-        x.fromPrepay = Math.min(bal, x.unpaid);
-        x.unpaid -= x.fromPrepay;
+      // 선납한 회원은 잔액 = 선납 − 게임비. 모자라면 잔액이 마이너스(그만큼 낼 돈)
+      if (x.unpaid > 0 && x.memberId && balance.has(x.memberId)) {
+        const bal = balance.get(x.memberId);
+        x.fromPrepay = x.unpaid;
+        x.unpaid = 0;
         balance.set(x.memberId, bal - x.fromPrepay);
       }
       const y = personIn(k, x.key, x.memberId, x.guestName);
@@ -118,6 +119,6 @@ export function personFeeMessage(title, r, name) {
   if (r.commentLate) lines.push(`- 댓글지각 ${won(r.commentLate)}`);
   if (r.meetingLate) lines.push(`- 정모지각 ${won(r.meetingLate)}`);
   if (r.noShow) lines.push(`- 불참 ${won(r.noShow)}`);
-  if (r.fromPrepay) lines.push(`- 선납에서 차감 ${won(r.fromPrepay)} (남은 선납 ${won(r.balance || 0)})`, `→ 낼 돈 ${won(r.unpaid)}`);
+  if (r.fromPrepay) lines.push(`- 선납 잔액 ${won(r.balance || 0)} (선납 − 게임비)`, r.balance < 0 ? `→ 낼 돈 ${won(-r.balance)}` : '→ 낼 돈 없음');
   return lines.join('\n');
 }

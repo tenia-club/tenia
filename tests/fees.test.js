@@ -68,9 +68,13 @@ test('선납에서 차감, 미납 0, 잔액', () => {
   const p = feeTotals([one('2026-12-05', 6, 4)], 'day', MEM([{ date: '2026-12-01', amount: 10000 }]))[0];
   const r = pick(p); eq([r.fromPrepay, r.unpaid, r.balance], [1000, 0, 9000]);
 });
-test('선납이 모자라면 나머지는 미납', () => {
+test('잔액 = 선납 − 게임비, 모자라면 잔액이 마이너스', () => {
   const r = pick(feeTotals([one('2026-12-05', 6, 0)], 'day', MEM([{ date: '2026-12-01', amount: 2000 }]))[0]);
-  eq([r.fromPrepay, r.unpaid, r.balance], [2000, 4000, 0]);
+  eq([r.fromPrepay, r.balance], [6000, -4000]);
+});
+test('마이너스 잔액은 다음 선납에서 메움', () => {
+  const ps = feeTotals([one('2026-12-05', 6, 0), one('2026-12-12', 6, 4)], 'day', MEM([{ date: '2026-12-01', amount: 2000 }, { date: '2026-12-10', amount: 10000 }]));
+  eq([pick(ps[0]).balance, pick(ps[1]).prepayIn, pick(ps[1]).balance], [-4000, 10000, 5000]);
 });
 test('직접 낸 날은 선납에서 안 뺌', () => {
   const r = pick(feeTotals([one('2026-12-05', 6, 4, { feePaid: { m3: true } })], 'day', MEM([{ date: '2026-12-01', amount: 10000 }]))[0]);
@@ -88,6 +92,12 @@ test('선납만 있고 게임 없는 사람도 줄에 나옴', () => {
   const p = feeTotals([one('2026-12-05', 6, 4)], 'month', [{ id: 'm1', prepay: [{ date: '2026-12-02', amount: 20000 }] }])[0];
   eq([pick(p, 'm1').prepayIn, pick(p, 'm1').balance], [20000, 20000]);
 });
-test('각각 메시지: 선납 차감과 낼 돈', () => eq(personFeeMessage('12월 19일(토)', { ...ROW, fromPrepay: 5000, unpaid: 6000, balance: 0 }, '강다은'),
-  '[테니아클럽] 12월 19일(토) 게임비\n강다은님 11,000원\n- 게임비 8,000원 (3패 · 0패 1)\n- 댓글지각 3,000원\n- 선납에서 차감 5,000원 (남은 선납 0원)\n→ 낼 돈 6,000원'));
+test('각각 메시지: 선납 잔액 마이너스면 낼 돈', () => eq(personFeeMessage('12월 19일(토)', { ...ROW, fromPrepay: 11000, unpaid: 0, balance: -6000 }, '강다은'),
+  '[테니아클럽] 12월 19일(토) 게임비\n강다은님 11,000원\n- 게임비 8,000원 (3패 · 0패 1)\n- 댓글지각 3,000원\n- 선납 잔액 -6,000원 (선납 − 게임비)\n→ 낼 돈 6,000원'));
+test('각각 메시지: 선납 잔액 남으면 낼 돈 없음', () => eq(personFeeMessage('12월 19일(토)', { ...ROW, fromPrepay: 11000, unpaid: 0, balance: 4000 }, '강다은').split('\n').slice(-2),
+  ['- 선납 잔액 4,000원 (선납 − 게임비)', '→ 낼 돈 없음']));
 test('선납으로 낸 날은 직접 납부로 표시하지 않음', () => eq(pick(feeTotals([one('2026-12-05', 6, 4)], 'day', MEM([{ date: '2026-12-01', amount: 10000 }]))[0]).paid, false));
+test('선납 회원은 미납 대신 마이너스 잔액으로 표시', () => {
+  const ps = feeTotals([one('2026-12-05', 6, 0), one('2026-12-12', 6, 4)], 'month', MEM([{ date: '2026-12-01', amount: 2000 }, { date: '2026-12-10', amount: 10000 }]));
+  eq([pick(ps[0]).unpaid, pick(ps[0]).balance, ps[0].unpaid], [0, 5000, 7000]);
+});

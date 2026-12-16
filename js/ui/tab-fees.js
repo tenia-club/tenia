@@ -73,12 +73,12 @@ export function render(root, state, app) {
     app.rerender();
   };
   const payCell = (row) => !row.total ? h('td', {})
-    : daySession ? h('td', { class: 'num' }, h('button', { class: 'chip pay-toggle' + (row.paid || !row.unpaid ? ' paid' : ' unpaid'), onclick: () => togglePaid(row) }, row.paid ? '✓ 납부' : !row.unpaid ? '✓ 선납' : row.fromPrepay ? `미납 ${won(row.unpaid)}` : '미납'))
-    : h('td', { class: 'num' + (row.unpaid ? ' unpaid-amt' : '') }, row.unpaid ? won(row.unpaid) : '✓ 완납');
+    : daySession ? h('td', { class: 'num' }, h('button', { class: 'chip pay-toggle' + (row.paid || (!row.unpaid && !(row.fromPrepay && row.balance < 0)) ? ' paid' : ' unpaid'), onclick: () => togglePaid(row) }, row.paid ? '✓ 납부' : row.fromPrepay && row.balance < 0 ? '선납 부족' : !row.unpaid ? '✓ 선납' : row.fromPrepay ? `미납 ${won(row.unpaid)}` : '미납'))
+    : h('td', { class: 'num' + (row.unpaid || row.balance < 0 ? ' unpaid-amt' : '') }, row.unpaid ? won(row.unpaid) : row.balance < 0 ? `선납 ${row.balance.toLocaleString('ko-KR')}원` : '✓ 완납');
   const prepayCell = (row) => h('td', { class: 'num prepay-cell' }, !row.memberId || !(row.prepayIn || row.fromPrepay || row.balance) ? '-' : [
     row.prepayIn ? h('div', { class: 'pp-in' }, `+${won(row.prepayIn)} 넣음`) : null,
-    row.fromPrepay ? h('div', { class: 'pp-use' }, `-${won(row.fromPrepay)} 차감`) : null,
-    h('div', { class: 'pp-bal' }, `잔액 ${won(row.balance) === '-' ? '0원' : won(row.balance)}`)]);
+    row.fromPrepay ? h('div', { class: 'pp-use' }, `-${won(row.fromPrepay)} 게임비`) : null,
+    h('div', { class: 'pp-bal' + (row.balance < 0 ? ' neg' : '') }, `잔액 ${row.balance ? row.balance.toLocaleString('ko-KR') + '원' : '0원'}`)]);
   const absentCell = (row) => daySession
     ? h('td', { class: 'num' }, h('button', { class: 'chip fee-toggle' + (row.noShow ? ' on' : ''), onclick: () => toggleAbsent(row) }, row.noShow ? won(row.noShow) : '+'))
     : h('td', { class: 'num' }, won(row.noShow));
@@ -147,10 +147,10 @@ function prepayPanel(sessions, state, app, date) {
   const withPrepay = state.members.filter((m) => (m.prepay || []).length).sort((a, b) => a.name.localeCompare(b.name, 'ko'));
   return h('div', { class: 'panel prepay-panel' },
     h('div', { class: 'panel-head' }, h('h2', {}, '선납'),
-      h('span', { class: 'muted' }, '미리 낸 돈은 그 뒤 모임 게임비에서 자동으로 빠지고 남은 돈(차액)이 보여요. 이름을 누르면 내역을 보거나 지울 수 있어요'),
+      h('span', { class: 'muted' }, '잔액 = 선납 − 게임비. 마이너스면 그만큼 더 내야 해요. 이름을 누르면 내역을 보거나 지울 수 있어요'),
       h('div', { class: 'spacer' }),
       h('button', { class: 'primary', onclick: () => addPrepay(state, app, date) }, '+ 선납 넣기')),
-    withPrepay.length ? h('div', { class: 'row' }, withPrepay.map((m) => h('button', { class: 'chip pp-chip' + (bal[m.id] ? '' : ' empty'), onclick: () => editPrepay(m, app) },
+    withPrepay.length ? h('div', { class: 'row' }, withPrepay.map((m) => h('button', { class: 'chip pp-chip' + (bal[m.id] < 0 ? ' neg' : bal[m.id] ? '' : ' empty'), onclick: () => editPrepay(m, app) },
       h('b', {}, m.name), ` 잔액 ${(bal[m.id] || 0).toLocaleString('ko-KR')}원`))) : null);
 }
 

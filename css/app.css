@@ -288,3 +288,5 @@ p.small { font-size: 12px; }
 .pp-bal { font-weight: 800; }
 .pp-chip.empty { opacity: .55; }
 .kakao-img { background: #fff7b3 !important; color: #191600 !important; border-color: #e6cf00 !important; font-weight: 800; }
+.pp-bal.neg, .pp-chip.neg { color: #b3261e; }
+.pp-chip.neg { border-color: #efb9b3; background: #fdecea; }
