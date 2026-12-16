@@ -184,7 +184,7 @@ function attendeePanel(s, state, app, nameOf) {
       const note = a.arrive ? `늦참 ${a.arrive}~` : a.leave ? `~${a.leave} 조퇴` : '';
       const note2 = a.arrive && a.leave ? ` · ~${a.leave} 조퇴` : '';
       grid.append(h('button', { class: 'att-cell filled', onclick: () => attendeeMenu(s, a, state, app, nameOf) },
-        h('span', {}, s.mode === 'team' && a.team ? h('span', { class: 'side side-' + a.team }, SIDE_LABEL[a.team]) : null, nameOf.el(a.pid), note ? h('span', { class: 'note' }, note + note2) : null),
+        h('span', {}, lateMark(s, a.pid), s.mode === 'team' && a.team ? h('span', { class: 'side side-' + a.team }, SIDE_LABEL[a.team]) : null, nameOf.el(a.pid), note ? h('span', { class: 'note' }, note + note2) : null),
         h('span', { class: 'clock', onclick: (e) => { e.stopPropagation(); timeMenu(s, a, state, app, nameOf); } }, '⏰')));
     } else grid.append(h('button', { class: 'att-cell empty-cell', onclick: () => addAttendees(s, state, app) }, '+ 이름'));
   }
@@ -238,13 +238,28 @@ async function askGuest(s, state) {
   return { pid: uid('g'), memberId: null, guestName: name, guestGrade: grade, guestGender: past?.gender || 'M', arrive: null, leave: null };
 }
 
+function lateMark(s, pid) {
+  const f = s.lateFees?.[pid];
+  const t = [f?.comment ? '댓' : '', f?.meeting ? '정' : ''].filter(Boolean);
+  return t.length ? h('span', { class: 'late-mark', title: '지각비' }, t.join('·')) : null;
+}
+
 async function attendeeMenu(s, a, state, app, nameOf) {
   const member = a.memberId ? state.members.find((m) => m.id === a.memberId) : null;
   const female = isFemale(a, member);
   const teamOpt = s.mode === 'team' ? [{ value: 'side', label: a.team === 'blue' ? '백팀으로 옮기기' : '청팀으로 옮기기' }] : [];
+  const late = s.lateFees?.[a.pid] || {};
   const v = await pickOption({ title: nameOf(a.pid), columns: 3, options: [
-    { value: 'time', label: '늦참·조퇴' }, { value: 'w', label: female ? '여자 W 빼기' : '여자 W 붙이기' }, ...teamOpt, { value: 'remove', label: '참가자에서 빼기' }] });
+    { value: 'time', label: '늦참·조퇴' }, { value: 'w', label: female ? '여자 W 빼기' : '여자 W 붙이기' }, ...teamOpt,
+    { value: 'comment', label: late.comment ? '댓글지각 취소' : '댓글지각 (3,000원)' },
+    { value: 'meeting', label: late.meeting ? '정모지각 취소' : '정모지각 (3,000원)' },
+    { value: 'remove', label: '참가자에서 빼기' }] });
   if (v === 'time') return timeMenu(s, a, state, app, nameOf);
+  if (v === 'comment' || v === 'meeting') {
+    s.lateFees = { ...(s.lateFees || {}), [a.pid]: { ...late, [v]: !late[v] } };
+    toast(`${nameOf(a.pid)} · ${v === 'comment' ? '댓글지각' : '정모지각'} ${late[v] ? '취소했어요' : '넣었어요 (게임비 탭에 반영)'}`);
+    return save(s, app);
+  }
   if (v === 'side') {
     const before = JSON.stringify(s.attendees);
     a.team = a.team === 'blue' ? 'white' : 'blue';
