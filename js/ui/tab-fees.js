@@ -25,10 +25,13 @@ export function render(root, state, app) {
   const periods = feeTotals(sessions, kind, state.members);
   const sel = periods.find((p) => p.period === state.feePeriod) || periods[periods.length - 1];
   const chipText = (p) => [`${periodLabel(p.period, kind)} · ${won(p.total)}`, p.unpaid ? h('small', { class: 'chip-unpaid' }, ` 미납 ${won(p.unpaid)}`) : null];
-  // 일별은 고른 날이 있는 달(한 달분)만 버튼으로 보이고, 나머지는 "다른 날짜"에서 고른다(날짜만 표시)
+  // 일별은 가장 최근 모임부터 한 달(31일) 안의 날짜만 버튼으로 보이고, 나머지는 "다른 날짜"에서 고른다(날짜만 표시).
+  // 다른 날짜에서 고른 옛날 날짜는 버튼 앞에 하나 더 보여 준다
   if (kind === 'day') {
-    const month = sel.period.slice(0, 7);
-    const shown = periods.filter((p) => p.period.startsWith(month));
+    const last = new Date(periods[periods.length - 1].period + 'T12:00');
+    last.setDate(last.getDate() - 31);
+    const from = last.toISOString().slice(0, 10);
+    const shown = periods.filter((p) => p.period > from || p.period === sel.period);
     const others = periods.length > shown.length;
     root.append(h('div', { class: 'row', style: { marginBottom: '12px' } },
       ...shown.map((p) => h('button', { class: 'chip' + (p.period === sel.period ? ' on' : ''), onclick: () => { state.feePeriod = p.period; app.rerender(); } }, ...chipText(p))),
