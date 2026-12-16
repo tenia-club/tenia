@@ -71,9 +71,9 @@ export function promptText({ title, value = '', placeholder = '' }) {
   });
 }
 
-export function toast(message) {
+export function toast(message, ms = 2200) {
   const t = h('div', { class: 'toast' }, message);
   document.body.append(t);
   setTimeout(() => t.classList.add('show'), 10);
-  setTimeout(() => { t.classList.remove('show'); setTimeout(() => t.remove(), 300); }, 2200);
+  setTimeout(() => { t.classList.remove('show'); setTimeout(() => t.remove(), 300); }, ms);
 }

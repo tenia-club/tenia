@@ -1,6 +1,7 @@
 // 앱 시작: 저장소 열기, 탭 전환, 업데이트 안내
 import { openStore } from '../store.js';
 import { todayISO } from '../core/time.js';
+import { toast } from './picker.js';
 
 const TAB_MODULES = { 1: './tab-members.js', 2: './tab-records.js', 3: './tab-bracket.js', 4: './tab-partners.js' };
 
@@ -10,9 +11,19 @@ const app = {
     this.state.members = await this.state.store.getMembers();
     this.state.sessions = (await this.state.store.getSessions()).sort((a, b) => b.date.localeCompare(a.date));
   },
-  async saveMember(m) { await this.state.store.putMember(m); await this.refresh(); },
-  async saveSession(s) { await this.state.store.putSession(s); await this.refresh(); },
-  async deleteSession(id) { await this.state.store.deleteSession(id); await this.refresh(); },
+  saveMember(m) { return this.write(() => this.state.store.putMember(m)); },
+  saveSession(s) { return this.write(() => this.state.store.putSession(s)); },
+  deleteSession(id) { return this.write(() => this.state.store.deleteSession(id)); },
+  // 저장에 실패하면 알리고, 화면을 실제 저장된 내용으로 되돌린다
+  async write(fn) {
+    try { await fn(); await this.refresh(); return true; }
+    catch (e) {
+      console.error('save failed', e);
+      toast('저장하지 못했어요. 방금 바꾼 내용은 저장되지 않았으니 다시 해 주세요', 6000);
+      try { await this.refresh(); } catch {}
+      return false;
+    }
+  },
   async showTab(n) {
     if (this.state.tab === 1 && n !== 1) this.state.unlocked = false; // 탭 1을 떠나면 다시 잠금
     this.state.tab = n;
