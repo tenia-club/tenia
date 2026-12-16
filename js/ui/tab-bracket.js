@@ -461,9 +461,11 @@ function courtView(s, r, ri, m, issues, state, app, nameOf) {
       blocks.map((l) => h('span', { class: 'tag bad' }, l)), labels.map((l) => h('span', { class: 'tag warn' }, l)),
       h('div', { class: 'spacer' }),
       h('button', { class: 'ghost small', onclick: () => editExclusions(s, r, ri, state, app, nameOf, m) }, '제외')),
-    h('div', { class: 'team team-a' + sideClass(s, m.a) }, slot('a', 0), h('span', { class: 'amp' }, '&'), slot('a', 1)),
-    h('div', { class: 'vs' }, h('span', {}, 'VS')),
-    h('div', { class: 'team team-b' + sideClass(s, m.b) }, slot('b', 0), h('span', { class: 'amp' }, '&'), slot('b', 1)),
+    // 왼쪽 팀 : 오른쪽 팀 — 점수(왼쪽 : 오른쪽)와 같은 방향
+    h('div', { class: 'match-row' },
+      h('div', { class: 'team team-a' + sideClass(s, m.a) }, slot('a', 0), h('span', { class: 'amp' }, '&'), slot('a', 1)),
+      h('div', { class: 'vs' }, h('span', {}, 'VS')),
+      h('div', { class: 'team team-b' + sideClass(s, m.b) }, slot('b', 0), h('span', { class: 'amp' }, '&'), slot('b', 1))),
     open ? scorePad(s, m, key, state, app, nameOf) :
       h('button', { class: 'score-btn' + (m.score ? '' : ' none'), disabled: !full, onclick: () => { state.scoreOpen = key; state.scoreDraft = m.score ? { ...m.score } : { a: null, b: null }; state.scoreMsg = ''; app.keepScroll = true; app.rerender(); } },
         m.score ? `${m.score.a} : ${m.score.b}` : '점수 입력'));
