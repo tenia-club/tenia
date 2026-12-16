@@ -24,7 +24,7 @@ function gradeContext(session, state) {
   return { grades: gradesFromRanking(ranked), order: ranked.map((r) => r.memberId) };
 }
 
-// 레벨별 모임의 회원 레벨: 처음엔 첫 레벨별 모임 시점의 등급(또는 회원명단에서 정한 기본 레벨),
+// 레벨전 회원 레벨: 처음엔 첫 레벨전 시점의 등급(또는 회원명단에서 정한 기본 레벨),
 // 그 뒤로는 앞선 레벨별 모임의 승급·강등을 차례로 반영
 export function levelsFor(session, state) {
   const first = [...state.sessions.filter((x) => x.mode === 'level').map((x) => x.date), session.date].sort()[0];
@@ -121,7 +121,7 @@ function meetingBar(s, state, app) {
       h('span', { class: 'muted' }, times.length ? `${times.length}라운드 · 30분씩` : '시간을 다시 골라 주세요')));
 }
 
-const MODES = [['rotation', '일반'], ['team', '청백전'], ['level', '레벨별']];
+const MODES = [['rotation', '일반'], ['team', '청백전'], ['level', '레벨전']];
 const SIDE_LABEL = { blue: '청', white: '백' };
 
 async function changeMode(s, mode, state, app, changeStructure) {
@@ -190,9 +190,9 @@ function attendeePanel(s, state, app, nameOf) {
     open ? h('button', { class: 'ghost', onclick: () => { s.cellCount = cells + 5; save(s, app); } }, '+5칸') : null,
     h('button', { class: 'secondary', onclick: toggle }, open ? '접기 ▴' : '펼치기 ▾'));
   if (!open) return h('div', { class: 'panel' }, head);
-  const grid = h('div', { class: 'attendee-grid' });
-  const rec = s.mode !== 'team' ? dayRecord(s) : null;
-  const recLine = (pid) => { const r = rec?.get(pid); return r && r.wins + r.losses ? h('span', { class: 'day-rec' }, `${r.wins}승 ${r.losses}패 · ${r.gamesFor}게임`) : null; };
+  let grid = h('div', { class: 'attendee-grid' });
+  const rec = dayRecord(s);
+  const recLine = (pid) => { const r = rec.get(pid); return r && r.wins + r.losses ? h('span', { class: 'day-rec' }, h('b', {}, `${r.wins}승 ${r.losses}패`), h('span', { class: 'pts' + (r.diff < 0 ? ' minus' : '') }, ptsText(r.diff)), h('small', {}, `${r.gamesFor}게임`)) : null; };
   for (let i = 0; i < cells; i++) {
     const a = s.attendees[i];
     if (a) {
@@ -203,6 +203,7 @@ function attendeePanel(s, state, app, nameOf) {
         h('span', { class: 'clock', onclick: (e) => { e.stopPropagation(); timeMenu(s, a, state, app, nameOf); } }, '⏰')));
     } else grid.append(h('button', { class: 'att-cell empty-cell', onclick: () => addAttendees(s, state, app) }, '+ 이름'));
   }
+  if (s.mode === 'team') grid = teamColumns(s, grid);
   return h('div', { class: 'panel' }, head, grid);
 }
 
@@ -252,6 +253,24 @@ async function askGuest(s, state) {
   if (!grade) return null;
   return { pid: uid('g'), memberId: null, guestName: name, guestGrade: grade, guestGender: past?.gender || 'M', arrive: null, leave: null };
 }
+
+// 청백전: 청팀은 왼쪽, 백팀은 오른쪽 칸에 나눠 보여 준다
+function teamColumns(s, grid) {
+  const cells = [...grid.children];
+  const col = (side, label) => h('div', { class: 'team-col team-col-' + side }, h('div', { class: 'team-col-head' }, `${label} ${s.attendees.filter((a) => a.team === side).length}명`), h('div', { class: 'attendee-grid' }));
+  const blue = col('blue', '청팀'), white = col('white', '백팀');
+  const rest = h('div', { class: 'attendee-grid' });
+  cells.forEach((c, i) => {
+    const a = s.attendees[i];
+    if (a?.team === 'blue') blue.lastChild.append(c);
+    else if (a?.team === 'white') white.lastChild.append(c);
+    else rest.append(c);
+  });
+  return h('div', {}, h('div', { class: 'team-cols' }, blue, white), rest.children.length ? rest : null);
+}
+
+// 승점(딴 게임 − 잃은 게임)을 "+7점"처럼
+const ptsText = (d) => `${d > 0 ? '+' : ''}${d}점`;
 
 function lateMark(s, pid) {
   const f = s.lateFees?.[pid];
@@ -471,7 +490,7 @@ function courtView(s, r, ri, m, issues, state, app, nameOf) {
   const labels = [...new Set(issues.filter((i) => !i.block).map((i) => i.label))];
   const blocks = [...new Set(issues.filter((i) => i.block).map((i) => i.label))];
   return h('div', { class: 'court' },
-    h('div', { class: 'court-head' }, `${m.court}코트`, m.group ? h('span', { class: 'tag group' }, `${m.group}조`) : null,
+    h('div', { class: 'court-head' }, `${m.court}코트`, m.group && s.mode === 'level' ? h('span', { class: 'tag group' }, `${m.group}조`) : null,
       blocks.map((l) => h('span', { class: 'tag bad' }, l)), labels.map((l) => h('span', { class: 'tag warn' }, l)),
       h('div', { class: 'spacer' }),
       h('button', { class: 'ghost small', onclick: () => editExclusions(s, r, ri, state, app, nameOf, m) }, '제외')),
@@ -553,7 +572,7 @@ function levelPanel(s, state, app, nameOf) {
   const auto = autoMoves(s, levelOf, years);
   const fin = finalMoves(s, levelOf, years);
   const rec = dayRecord(s);
-  const recText = (pid) => { const r = rec.get(pid); return r ? `${r.wins}승 ${r.losses}패 · 득실 ${r.diff > 0 ? '+' : ''}${r.diff}` : ''; };
+  const recText = (pid) => { const r = rec.get(pid); return r ? `${r.wins}승 ${r.losses}패 · ${ptsText(r.diff)}` : ''; };
   const cell = (L, kind) => {
     if ((L === 'A' && kind === 'up') || (L === 'C' && kind === 'down')) return h('div', { class: 'lv-cell none' }, kind === 'up' ? '▲ 승급 —' : '▼ 강등 —');
     const manual = s.levelMoves?.[L]?.[kind] !== undefined;
@@ -564,9 +583,10 @@ function levelPanel(s, state, app, nameOf) {
       h('small', {}, (pid ? recText(pid) + ' · ' : '') + (manual ? '수기' : '자동')));
   };
   return h('div', { class: 'panel level-moves' },
-    h('div', { class: 'panel-head' }, h('h2', {}, '승급 · 강등'), h('span', { class: 'muted' }, '다음 레벨별 모임부터 자동으로 반영돼요. 눌러서 직접 바꿀 수 있어요')),
-    ...LV.map((L, i) => h('div', { class: 'lv-row' }, h('div', { class: 'lv-court' }, h('b', {}, `${i + 1}코트`), h('span', { class: 'tag group' }, `${L}조`)), cell(L, 'up'), cell(L, 'down'))),
-    h('p', { class: 'muted small' }, '최다승은 한 레벨 위로, 최다패는 한 레벨 아래로. 같으면 득실차, 그래도 같으면 승급은 나이 많은 사람·강등은 나이 어린 사람(회원명단의 출생연도). 게스트는 대상이 아니에요.'));
+    h('div', { class: 'panel-head' }, h('h2', {}, '승급 · 강등'), h('span', { class: 'muted' }, '다음 레벨전부터 자동으로 반영돼요. 눌러서 직접 바꿀 수 있어요')),
+    h('div', { class: 'lv-grid' }, ...LV.map((L, i) => h('div', { class: 'lv-col' },
+      h('div', { class: 'lv-court' }, h('b', {}, `${i + 1}코트`), h('span', { class: 'tag group' }, `${L}조`)), cell(L, 'up'), cell(L, 'down')))),
+    h('p', { class: 'muted small' }, '최다승은 한 레벨 위로, 최다패는 한 레벨 아래로. 같으면 승점(딴 게임 − 잃은 게임), 그래도 같으면 승급은 나이 많은 사람·강등은 나이 어린 사람(회원명단의 출생연도). 게스트는 대상이 아니에요.'));
 }
 
 async function pickMove(s, L, kind, levelOf, auto, recText, nameOf, app) {

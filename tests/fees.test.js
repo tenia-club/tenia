@@ -38,3 +38,10 @@ test('불참 3,000원', () => {
 });
 test('불참 요금', () => eq(FEES.noShow, 3000));
 test('기간 합계에 불참 포함', () => { const s = S('2026-12-19', []); s.attendees[0].absent = true; eq(feeTotals([s], 'day')[0].people.find((x) => x.key === 'm1').noShow, 3000); });
+
+import { feeMessage, personFeeMessage } from '../js/core/fees.js';
+const ROW = { key: 'm1', losses: 3, loves: 1, game: 8000, commentLate: 3000, meetingLate: 0, noShow: 0, total: 11000 };
+test('일괄 메시지: 제목·사람별·합계, 0원은 빼기', () => eq(feeMessage('12월 19일(토)', [ROW, { ...ROW, key: 'm2', losses: 0, loves: 0, game: 0, commentLate: 0, total: 0 }], () => '강다은'),
+  '[테니아클럽] 12월 19일(토) 게임비\n\n강다은 11,000원 (진 경기 3 · 러브 1 · 댓글지각)\n\n합계 11,000원 · 1명'));
+test('각각 메시지: 항목별 금액', () => eq(personFeeMessage('12월 19일(토)', ROW, '강다은'),
+  '[테니아클럽] 12월 19일(토) 게임비\n강다은님 11,000원\n- 게임비 8,000원 (진 경기 3 · 러브 1)\n- 댓글지각 3,000원'));

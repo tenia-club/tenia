@@ -57,3 +57,20 @@ export function feeTotals(sessions, kind) {
     return { period, people: list, total: list.reduce((n, x) => n + x.total, 0) };
   });
 }
+
+// 카톡 등으로 보낼 글
+const won = (n) => n.toLocaleString('ko-KR') + '원';
+const detail = (r) => [r.losses ? `진 경기 ${r.losses}` : '', r.loves ? `러브 ${r.loves}` : '', r.commentLate ? '댓글지각' : '', r.meetingLate ? '정모지각' : '', r.noShow ? '불참' : ''].filter(Boolean).join(' · ');
+export function feeMessage(title, rows, nameOf) {
+  const paid = rows.filter((r) => r.total > 0);
+  const total = paid.reduce((n, r) => n + r.total, 0);
+  return `[테니아클럽] ${title} 게임비\n\n${paid.map((r) => `${nameOf(r)} ${won(r.total)} (${detail(r)})`).join('\n')}\n\n합계 ${won(total)} · ${paid.length}명`;
+}
+export function personFeeMessage(title, r, name) {
+  const lines = [`[테니아클럽] ${title} 게임비`, `${name}님 ${won(r.total)}`];
+  if (r.game) lines.push(`- 게임비 ${won(r.game)} (${[r.losses ? `진 경기 ${r.losses}` : '', r.loves ? `러브 ${r.loves}` : ''].filter(Boolean).join(' · ')})`);
+  if (r.commentLate) lines.push(`- 댓글지각 ${won(r.commentLate)}`);
+  if (r.meetingLate) lines.push(`- 정모지각 ${won(r.meetingLate)}`);
+  if (r.noShow) lines.push(`- 불참 ${won(r.noShow)}`);
+  return lines.join('\n');
+}

@@ -1,7 +1,7 @@
 // 탭 · 게임비 (일별 · 월별 · 연도별)
 import { h, dateLabel } from './util.js';
 import { toast } from './picker.js';
-import { FEES, feeTotals } from '../core/fees.js';
+import { FEES, feeTotals, feeMessage, personFeeMessage } from '../core/fees.js';
 
 const won = (n) => (n ? n.toLocaleString('ko-KR') + '원' : '-');
 const KINDS = [['day', '일별'], ['month', '월별'], ['year', '연도별']];
@@ -64,9 +64,11 @@ export function render(root, state, app) {
   const sum = (f) => people.reduce((n, x) => n + x[f], 0);
   root.append(h('div', { class: 'panel' },
     h('div', { class: 'panel-head' }, h('h2', {}, `${periodLabel(sel.period, kind)} 게임비 · 합계 ${won(sel.total)}`),
-      daySession ? h('span', { class: 'muted' }, '지각비·불참 칸을 누르면 넣고 뺄 수 있어요') : null),
+      daySession ? h('span', { class: 'muted' }, '지각비·불참 칸을 누르면 넣고 뺄 수 있어요') : null,
+      h('div', { class: 'spacer' }),
+      sel.total ? h('button', { class: 'primary kakao', onclick: () => sendText(feeMessage(periodLabel(sel.period, kind), people, nameOf)) }, '카톡 일괄 보내기') : null),
     h('table', { class: 'list' },
-      h('thead', {}, h('tr', {}, ['순위', '이름', '진 경기', '러브', '게임비', '댓글지각', '정모지각', '불참', '합계'].map((t, i) => h('th', { class: i > 1 ? 'num' : '' }, t)))),
+      h('thead', {}, h('tr', {}, ['순위', '이름', '진 경기', '러브', '게임비', '댓글지각', '정모지각', '불참', '합계', ''].map((t, i) => h('th', { class: i > 1 ? 'num' : '' }, t)))),
       h('tbody', {}, people.map((r, i) => h('tr', { class: r.total ? '' : 'dim' },
         h('td', { class: 'muted' }, r.game ? `${feeRank(people, i)}위` : '-'),
         h('td', {}, h('b', {}, nameOf(r))),
@@ -74,11 +76,12 @@ export function render(root, state, app) {
         h('td', { class: 'num' }, won(r.game)),
         lateCell(r, 'commentLate', r.commentLate), lateCell(r, 'meetingLate', r.meetingLate),
         absentCell(r),
-        h('td', { class: 'num' }, h('b', {}, won(r.total)))))),
+        h('td', { class: 'num' }, h('b', {}, won(r.total))),
+        h('td', { class: 'num' }, r.total ? h('button', { class: 'chip kakao', onclick: () => sendText(personFeeMessage(periodLabel(sel.period, kind), r, nameOf(r))) }, '보내기') : null)))),
       h('tfoot', {}, h('tr', {},
         h('td', {}), h('td', {}, h('b', {}, '합계')), h('td', { class: 'num' }, sum('losses')), h('td', { class: 'num' }, sum('loves')),
         h('td', { class: 'num' }, won(sum('game'))), h('td', { class: 'num' }, won(sum('commentLate'))), h('td', { class: 'num' }, won(sum('meetingLate'))), h('td', { class: 'num' }, won(sum('noShow'))),
-        h('td', { class: 'num' }, h('b', {}, won(sel.total))))))));
+        h('td', { class: 'num' }, h('b', {}, won(sel.total))), h('td', {}))))));
 }
 
 // 게임비가 같으면 같은 순위
@@ -86,4 +89,14 @@ function feeRank(rows, i) {
   let k = i;
   while (k > 0 && rows[k - 1].game === rows[i].game) k--;
   return k + 1;
+}
+
+// 공유 창을 열어 카톡을 고르게 한다. 공유가 안 되는 기기에서는 글을 복사해 두고 카톡을 연다
+async function sendText(text) {
+  if (navigator.share) {
+    try { await navigator.share({ text }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  try { await navigator.clipboard.writeText(text); toast('글을 복사했어요. 카톡 대화방에 붙여넣기 하세요', 4000); }
+  catch { toast('이 기기에서는 보내기를 할 수 없어요', 4000); return; }
+  location.href = 'kakaotalk://launch';
 }
