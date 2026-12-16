@@ -1,4 +1,4 @@
-// 게임비: 지면 1,000원, 6:0(러브)으로 지면 6,000원, 댓글지각 3,000원, 정모지각 3,000원, 참가했다가 불참 3,000원
+// 게임비: 패당 1,000원, 0패(6:0으로 짐)는 5,000원 추가(=6,000원), 댓글지각 3,000원, 정모지각 3,000원, 참가했다가 불참 3,000원
 export const FEES = { loss: 1000, love: 6000, commentLate: 3000, meetingLate: 3000, noShow: 3000 };
 
 const keyOf = (a) => (a.memberId ? a.memberId : 'guest:' + a.guestName);
@@ -44,29 +44,69 @@ export function periodKey(date, kind) {
   return kind === 'year' ? date.slice(0, 4) : kind === 'month' ? date.slice(0, 7) : date;
 }
 
-// 기간(일·월·연)별 합계: [{ period, people: [...], total }] 과거 순서
-export function feeTotals(sessions, kind) {
+// 기간(일·월·연)별 합계: [{ period, people: [...], total, unpaid }] 과거 순서
+// members를 주면 선납(member.prepay = [{ date, amount }])을 그 뒤 모임 게임비에서 자동으로 뺀다.
+// 직접 낸 날(feePaid)은 빼지 않는다. 사람 줄에 prepayIn(그 기간에 넣은 선납)·fromPrepay(차감)·balance(기간 끝 잔액)
+const SUM = ['losses', 'loves', 'game', 'commentLate', 'meetingLate', 'noShow', 'total', 'unpaid', 'fromPrepay', 'prepayIn'];
+export function feeTotals(sessions, kind, members = []) {
   const map = new Map();
-  for (const s of sessions) {
+  const balance = new Map();
+  const blank = (key, memberId, guestName) => ({ key, memberId, guestName, losses: 0, loves: 0, game: 0, commentLate: 0, meetingLate: 0, noShow: 0, total: 0, paid: false, unpaid: 0, fromPrepay: 0, prepayIn: 0, balance: 0 });
+  const personIn = (period, key, memberId = key, guestName = null) => {
+    if (!map.has(period)) map.set(period, new Map());
+    const people = map.get(period);
+    if (!people.has(key)) people.set(key, blank(key, memberId, guestName));
+    return people.get(key);
+  };
+  const deposits = members.flatMap((m) => (m.prepay || []).filter((d) => d.amount > 0).map((d) => ({ ...d, memberId: m.id })))
+    .sort((a, b) => a.date.localeCompare(b.date));
+  let di = 0;
+  // 일별에서는 모임이 없는 날을 따로 만들지 않고, 선납을 그다음 모임 날에 보여 준다
+  const depositUntil = (date) => {
+    for (; di < deposits.length && (date == null || deposits[di].date <= date); di++) {
+      const d = deposits[di];
+      balance.set(d.memberId, (balance.get(d.memberId) || 0) + d.amount);
+      if (kind === 'day' && date == null) continue;
+      const y = personIn(kind === 'day' ? date : periodKey(d.date, kind), d.memberId);
+      y.prepayIn += d.amount;
+      y.balance = balance.get(d.memberId);
+    }
+  };
+  for (const s of [...sessions].sort((a, b) => a.date.localeCompare(b.date))) {
+    depositUntil(s.date);
     const k = periodKey(s.date, kind);
-    if (!map.has(k)) map.set(k, new Map());
-    const people = map.get(k);
     for (const x of sessionFees(s)) {
-      const y = people.get(x.key) || { ...x, losses: 0, loves: 0, game: 0, commentLate: 0, meetingLate: 0, noShow: 0, total: 0, unpaid: 0 };
-      for (const f of ['losses', 'loves', 'game', 'commentLate', 'meetingLate', 'noShow', 'total', 'unpaid']) y[f] += x[f];
-      y.paid = y.unpaid === 0 && y.total > 0;
-      people.set(x.key, y);
+      x.fromPrepay = 0; x.prepayIn = 0;
+      const bal = x.memberId ? balance.get(x.memberId) || 0 : 0;
+      if (x.unpaid > 0 && bal > 0) {
+        x.fromPrepay = Math.min(bal, x.unpaid);
+        x.unpaid -= x.fromPrepay;
+        balance.set(x.memberId, bal - x.fromPrepay);
+      }
+      const y = personIn(k, x.key, x.memberId, x.guestName);
+      for (const f of SUM) y[f] += x[f];
+      y.paid = y.unpaid === 0 && y.total > 0 && y.fromPrepay === 0;
+      y.balance = x.memberId ? balance.get(x.memberId) || 0 : 0;
     }
   }
+  depositUntil(null);
   return [...map.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([period, people]) => {
     const list = [...people.values()];
     return { period, people: list, total: list.reduce((n, x) => n + x.total, 0), unpaid: list.reduce((n, x) => n + x.unpaid, 0) };
   });
 }
 
+// 회원별 지금 선납 잔액
+export function prepayBalances(sessions, members) {
+  const out = {};
+  const ps = feeTotals(sessions, 'year', members);
+  for (const p of ps) for (const x of p.people) if (x.memberId) out[x.memberId] = x.balance;
+  return out;
+}
+
 // 카톡 등으로 보낼 글
 const won = (n) => n.toLocaleString('ko-KR') + '원';
-const detail = (r) => [r.losses ? `진 경기 ${r.losses}` : '', r.loves ? `러브 ${r.loves}` : '', r.commentLate ? '댓글지각' : '', r.meetingLate ? '정모지각' : '', r.noShow ? '불참' : ''].filter(Boolean).join(' · ');
+const detail = (r) => [r.losses ? `${r.losses}패` : '', r.loves ? `0패 ${r.loves}` : '', r.commentLate ? '댓글지각' : '', r.meetingLate ? '정모지각' : '', r.noShow ? '불참' : ''].filter(Boolean).join(' · ');
 export function feeMessage(title, rows, nameOf) {
   const paid = rows.filter((r) => r.total > 0);
   const total = paid.reduce((n, r) => n + r.total, 0);
@@ -74,9 +114,10 @@ export function feeMessage(title, rows, nameOf) {
 }
 export function personFeeMessage(title, r, name) {
   const lines = [`[테니아클럽] ${title} 게임비`, `${name}님 ${won(r.total)}`];
-  if (r.game) lines.push(`- 게임비 ${won(r.game)} (${[r.losses ? `진 경기 ${r.losses}` : '', r.loves ? `러브 ${r.loves}` : ''].filter(Boolean).join(' · ')})`);
+  if (r.game) lines.push(`- 게임비 ${won(r.game)} (${[r.losses ? `${r.losses}패` : '', r.loves ? `0패 ${r.loves}` : ''].filter(Boolean).join(' · ')})`);
   if (r.commentLate) lines.push(`- 댓글지각 ${won(r.commentLate)}`);
   if (r.meetingLate) lines.push(`- 정모지각 ${won(r.meetingLate)}`);
   if (r.noShow) lines.push(`- 불참 ${won(r.noShow)}`);
+  if (r.fromPrepay) lines.push(`- 선납에서 차감 ${won(r.fromPrepay)} (남은 선납 ${won(r.balance || 0)})`, `→ 낼 돈 ${won(r.unpaid)}`);
   return lines.join('\n');
 }

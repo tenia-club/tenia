@@ -279,3 +279,12 @@ p.small { font-size: 12px; }
 .tb-side small em { font-style: normal; font-size: 34px; font-weight: 900; }
 .tb-side.lead { outline-width: 3px; }
 .tb-vs { font-size: 40px; font-weight: 900; }
+/* 게임비: 날짜 고르기, 선납 */
+.date-pick { font-size: 18px; font-weight: 800; padding: 10px 18px; border-radius: 12px; background: var(--green); color: #fff; }
+.date-pick .chip-unpaid { color: #ffd2cc; }
+.prepay-cell { font-size: 12px; line-height: 1.35; }
+.pp-in { color: #1d4f9c; font-weight: 700; }
+.pp-use { color: #7a4a12; }
+.pp-bal { font-weight: 800; }
+.pp-chip.empty { opacity: .55; }
+.kakao-img { background: #fff7b3 !important; color: #191600 !important; border-color: #e6cf00 !important; font-weight: 800; }

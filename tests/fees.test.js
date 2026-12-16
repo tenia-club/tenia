@@ -28,7 +28,7 @@ test('월별 합계: 사람별·전체', () => {
   const t = feeTotals(ss, 'month');
   eq(t.map((p) => p.period), ['2026-11', '2026-12']);
   const dec = t[1];
-  eq(dec.people.find((x) => x.key === 'm3'), { key: 'm3', memberId: 'm3', guestName: null, losses: 1, loves: 1, game: 6000, commentLate: 0, meetingLate: 3000, noShow: 0, total: 9000, paid: false, unpaid: 9000 });
+  eq(dec.people.find((x) => x.key === 'm3'), { key: 'm3', memberId: 'm3', guestName: null, losses: 1, loves: 1, game: 6000, commentLate: 0, meetingLate: 3000, noShow: 0, total: 9000, paid: false, unpaid: 9000, fromPrepay: 0, prepayIn: 0, balance: 0 });
   eq(dec.total, 6000 + 6000 + 1000 + 1000 + 3000);
 });
 
@@ -42,9 +42,9 @@ test('기간 합계에 불참 포함', () => { const s = S('2026-12-19', []); s.
 import { feeMessage, personFeeMessage } from '../js/core/fees.js';
 const ROW = { key: 'm1', losses: 3, loves: 1, game: 8000, commentLate: 3000, meetingLate: 0, noShow: 0, total: 11000 };
 test('일괄 메시지: 제목·사람별·합계, 0원은 빼기', () => eq(feeMessage('12월 19일(토)', [ROW, { ...ROW, key: 'm2', losses: 0, loves: 0, game: 0, commentLate: 0, total: 0 }], () => '강다은'),
-  '[테니아클럽] 12월 19일(토) 게임비\n\n강다은 11,000원 (진 경기 3 · 러브 1 · 댓글지각)\n\n합계 11,000원 · 1명'));
+  '[테니아클럽] 12월 19일(토) 게임비\n\n강다은 11,000원 (3패 · 0패 1 · 댓글지각)\n\n합계 11,000원 · 1명'));
 test('각각 메시지: 항목별 금액', () => eq(personFeeMessage('12월 19일(토)', ROW, '강다은'),
-  '[테니아클럽] 12월 19일(토) 게임비\n강다은님 11,000원\n- 게임비 8,000원 (진 경기 3 · 러브 1)\n- 댓글지각 3,000원'));
+  '[테니아클럽] 12월 19일(토) 게임비\n강다은님 11,000원\n- 게임비 8,000원 (3패 · 0패 1)\n- 댓글지각 3,000원'));
 
 test('납부 체크: 낸 사람은 미납 0', () => {
   const s = S('2026-12-19', [M(['m1', 'm2'], ['m3', 'g1'], 6, 4)], { feePaid: { m3: true } });
@@ -59,3 +59,35 @@ test('월별 미납: 안 낸 날만 더함', () => {
   eq([p.people.find((x) => x.key === 'm3').unpaid, p.unpaid], [6000, 6000 + 7000]);
 });
 test('게임비 0원인 사람은 미납 아님', () => eq(sessionFees(S('2026-12-19', [M(['m1', 'm2'], ['m3', 'g1'], 6, 4)])).find((x) => x.key === 'm1').unpaid, 0));
+
+// 선납: member.prepay = [{ date, amount }] → 그 뒤 모임 게임비에서 자동 차감
+const MEM = (prepay) => [{ id: 'm3', name: 'c', prepay }];
+const one = (date, sa, sb, extra) => S(date, [M(['m1', 'm2'], ['m3', 'g1'], sa, sb)], extra); // m3 패
+const pick = (p, key = 'm3') => p.people.find((x) => x.key === key);
+test('선납에서 차감, 미납 0, 잔액', () => {
+  const p = feeTotals([one('2026-12-05', 6, 4)], 'day', MEM([{ date: '2026-12-01', amount: 10000 }]))[0];
+  const r = pick(p); eq([r.fromPrepay, r.unpaid, r.balance], [1000, 0, 9000]);
+});
+test('선납이 모자라면 나머지는 미납', () => {
+  const r = pick(feeTotals([one('2026-12-05', 6, 0)], 'day', MEM([{ date: '2026-12-01', amount: 2000 }]))[0]);
+  eq([r.fromPrepay, r.unpaid, r.balance], [2000, 4000, 0]);
+});
+test('직접 낸 날은 선납에서 안 뺌', () => {
+  const r = pick(feeTotals([one('2026-12-05', 6, 4, { feePaid: { m3: true } })], 'day', MEM([{ date: '2026-12-01', amount: 10000 }]))[0]);
+  eq([r.fromPrepay, r.unpaid, r.balance], [0, 0, 10000]);
+});
+test('모임 뒤에 낸 선납은 그 전 모임에 안 씀', () => {
+  const ps = feeTotals([one('2026-12-05', 6, 4), one('2026-12-12', 6, 4)], 'day', MEM([{ date: '2026-12-08', amount: 5000 }]));
+  eq([pick(ps[0]).unpaid, pick(ps[1]).fromPrepay, pick(ps[1]).balance], [1000, 1000, 4000]);
+});
+test('월별: 넣은 선납·차감·월말 잔액', () => {
+  const p = feeTotals([one('2026-12-05', 6, 4), one('2026-12-12', 6, 0)], 'month', MEM([{ date: '2026-12-01', amount: 10000 }]))[0];
+  const r = pick(p); eq([r.prepayIn, r.fromPrepay, r.unpaid, r.balance], [10000, 7000, 0, 3000]);
+});
+test('선납만 있고 게임 없는 사람도 줄에 나옴', () => {
+  const p = feeTotals([one('2026-12-05', 6, 4)], 'month', [{ id: 'm1', prepay: [{ date: '2026-12-02', amount: 20000 }] }])[0];
+  eq([pick(p, 'm1').prepayIn, pick(p, 'm1').balance], [20000, 20000]);
+});
+test('각각 메시지: 선납 차감과 낼 돈', () => eq(personFeeMessage('12월 19일(토)', { ...ROW, fromPrepay: 5000, unpaid: 6000, balance: 0 }, '강다은'),
+  '[테니아클럽] 12월 19일(토) 게임비\n강다은님 11,000원\n- 게임비 8,000원 (3패 · 0패 1)\n- 댓글지각 3,000원\n- 선납에서 차감 5,000원 (남은 선납 0원)\n→ 낼 돈 6,000원'));
+test('선납으로 낸 날은 직접 납부로 표시하지 않음', () => eq(pick(feeTotals([one('2026-12-05', 6, 4)], 'day', MEM([{ date: '2026-12-01', amount: 10000 }]))[0]).paid, false));

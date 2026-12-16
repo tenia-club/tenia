@@ -153,9 +153,9 @@ function teamBoard(s) {
   const t = teamScore(s.rounds, sides);
   const lead = t.blue.wins === t.white.wins ? (t.blue.games === t.white.games ? '' : t.blue.games > t.white.games ? 'blue' : 'white') : t.blue.wins > t.white.wins ? 'blue' : 'white';
   return h('div', { class: 'panel team-board' },
-    h('div', { class: 'tb-side blue' + (lead === 'blue' ? ' lead' : '') }, h('span', {}, '청팀'), h('b', {}, `${t.blue.wins}승`), h('small', {}, '게임 ', h('em', {}, t.blue.games))),
+    h('div', { class: 'tb-side blue' + (lead === 'blue' ? ' lead' : '') }, h('span', {}, '청팀'), h('b', {}, `${t.blue.wins}승`), h('small', {}, '승점 ', h('em', {}, ptsText(t.blue.games - t.white.games)))),
     h('div', { class: 'tb-vs' }, ':'),
-    h('div', { class: 'tb-side white' + (lead === 'white' ? ' lead' : '') }, h('span', {}, '백팀'), h('b', {}, `${t.white.wins}승`), h('small', {}, '게임 ', h('em', {}, t.white.games))));
+    h('div', { class: 'tb-side white' + (lead === 'white' ? ' lead' : '') }, h('span', {}, '백팀'), h('b', {}, `${t.white.wins}승`), h('small', {}, '승점 ', h('em', {}, ptsText(t.white.games - t.blue.games)))));
 }
 
 async function chooseSession(s, state, app) {
