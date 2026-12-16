@@ -208,3 +208,4 @@ table.list tfoot td { border-top: 2px solid var(--line); padding-top: 10px; }
 .match-row .vs { display: flex; align-items: center; }
 .match-row .vs::before, .match-row .vs::after { display: none; }
 .score-btn { font-size: 20px; letter-spacing: .05em; }
+.team-label { text-align: center; font-size: 11px; font-weight: 800; padding: 1px 0 3px; }

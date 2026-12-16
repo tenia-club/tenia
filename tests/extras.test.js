@@ -16,3 +16,13 @@ test('자동제외: 원본 players는 그대로', () => { const ps = P(); applyE
 test('자동제외 옮기기: 같은 시각끼리', () => eq(carryExclusions([{ time: '13:00', excluded: ['p1'] }, { time: '13:30' }], [{ time: '13:00' }, { time: '13:30' }]).map((r) => r.excluded || []), [['p1'], []]));
 test('자동제외 켜고 끄기', () => { const r = { excluded: ['p1'] }; toggleExclusion(r, 'p2'); eq(r.excluded, ['p1', 'p2']); toggleExclusion(r, 'p1'); eq(r.excluded, ['p2']); });
 test('자동제외 켜기: excluded 없을 때', () => { const r = {}; toggleExclusion(r, 'p2'); eq(r.excluded, ['p2']); });
+
+import { orientTeams } from '../js/core/session-ops.js';
+test('청백 방향: 백이 왼쪽이면 이름과 점수를 함께 바꿈', () => {
+  const s = { mode: 'team', attendees: [{ pid: 'a', team: 'white' }, { pid: 'b', team: 'white' }, { pid: 'c', team: 'blue' }, { pid: 'd', team: 'blue' }],
+    rounds: [{ matches: [{ a: ['a', 'b'], b: ['c', 'd'], score: { a: 6, b: 2 } }, { a: ['c', 'd'], b: ['a', 'b'], score: null }] }] };
+  orientTeams(s);
+  eq(s.rounds[0].matches.map((m) => [m.a, m.b, m.score]), [[['c', 'd'], ['a', 'b'], { a: 2, b: 6 }], [['c', 'd'], ['a', 'b'], null]]);
+});
+test('청백 방향: 일반 방식은 그대로', () => { const s = { mode: 'rotation', attendees: [{ pid: 'a', team: 'white' }, { pid: 'c', team: 'blue' }], rounds: [{ matches: [{ a: ['a', null], b: ['c', null], score: null }] }] }; orientTeams(s); eq(s.rounds[0].matches[0].a, ['a', null]); });
+test('청백 방향: 빈자리 있어도 한쪽 사람으로 판단', () => { const s = { mode: 'team', attendees: [{ pid: 'a', team: 'white' }, { pid: 'c', team: 'blue' }], rounds: [{ matches: [{ a: [null, 'a'], b: ['c', null], score: null }] }] }; orientTeams(s); eq(s.rounds[0].matches[0].a, ['c', null]); });

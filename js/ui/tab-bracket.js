@@ -7,7 +7,7 @@ import { validateScore } from '../core/score.js';
 import { cumulativeStats } from '../core/stats.js';
 import { rankMembers, gradesFromRanking } from '../core/ranking.js';
 import { guestRoster, memberStatus, isFemale } from '../core/roster.js';
-import { DEFAULT_CELLS, newSession, pickCurrentSession, applySlotPick, remapRounds, setAttendeeTime, applyExclusions, carryExclusions, toggleExclusion } from '../core/session-ops.js';
+import { DEFAULT_CELLS, newSession, pickCurrentSession, applySlotPick, remapRounds, setAttendeeTime, applyExclusions, carryExclusions, toggleExclusion, orientTeams } from '../core/session-ops.js';
 
 // ── 모임(세션) ─────────────────────────────────────
 const currentSession = (state) => pickCurrentSession(state, nextSaturday(new Date()));
@@ -49,6 +49,7 @@ function recomputeRest(session) {
 }
 
 async function save(session, app) {
+  orientTeams(session);
   if (app.state.draft && app.state.draft.id === session.id) app.state.draft = null;
   app.keepScroll = true;
   await app.saveSession(session);
@@ -57,7 +58,7 @@ async function save(session, app) {
 
 // ── 화면 ──────────────────────────────────────────
 export async function render(root, state, app) {
-  const s = currentSession(state);
+  const s = orientTeams(currentSession(state));
   const nameOf = makeNameOf(s, state.members);
   nameOf.el = makeNameView(s, state.members);
   root.append(meetingBar(s, state, app), attendeePanel(s, state, app, nameOf), actionBar(s, state, app));
@@ -463,9 +464,9 @@ function courtView(s, r, ri, m, issues, state, app, nameOf) {
       h('button', { class: 'ghost small', onclick: () => editExclusions(s, r, ri, state, app, nameOf, m) }, '제외')),
     // 왼쪽 팀 : 오른쪽 팀 — 점수(왼쪽 : 오른쪽)와 같은 방향
     h('div', { class: 'match-row' },
-      h('div', { class: 'team team-a' + sideClass(s, m.a) }, slot('a', 0), h('span', { class: 'amp' }, '&'), slot('a', 1)),
+      h('div', { class: 'team team-a' + sideClass(s, m.a) }, s.mode === 'team' ? h('span', { class: 'team-label' }, '청팀') : null, slot('a', 0), h('span', { class: 'amp' }, '&'), slot('a', 1)),
       h('div', { class: 'vs' }, h('span', {}, 'VS')),
-      h('div', { class: 'team team-b' + sideClass(s, m.b) }, slot('b', 0), h('span', { class: 'amp' }, '&'), slot('b', 1))),
+      h('div', { class: 'team team-b' + sideClass(s, m.b) }, s.mode === 'team' ? h('span', { class: 'team-label' }, '백팀') : null, slot('b', 0), h('span', { class: 'amp' }, '&'), slot('b', 1))),
     open ? scorePad(s, m, key, state, app, nameOf) :
       h('button', { class: 'score-btn' + (m.score ? '' : ' none'), disabled: !full, onclick: () => { state.scoreOpen = key; state.scoreDraft = m.score ? { ...m.score } : { a: null, b: null }; state.scoreMsg = ''; app.keepScroll = true; app.rerender(); } },
         m.score ? `${m.score.a} : ${m.score.b}` : '점수 입력'));

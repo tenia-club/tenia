@@ -71,3 +71,17 @@ export function toggleExclusion(round, pid) {
   const list = round.excluded || [];
   round.excluded = list.includes(pid) ? list.filter((x) => x !== pid) : [...list, pid];
 }
+// 청백전: 청팀은 늘 왼쪽(a), 백팀은 오른쪽(b). 거꾸로면 이름과 점수를 함께 바꾼다
+export function orientTeams(session) {
+  if (session.mode !== 'team') return session;
+  const side = new Map(session.attendees.map((a) => [a.pid, a.team]));
+  const sideOf = (t) => side.get(t.find(Boolean));
+  for (const r of session.rounds) for (const m of r.matches) {
+    if (sideOf(m.a) === 'blue' || sideOf(m.b) === 'white') continue;
+    if (sideOf(m.a) === 'white' || sideOf(m.b) === 'blue') {
+      [m.a, m.b] = [m.b, m.a];
+      if (m.score) m.score = { a: m.score.b, b: m.score.a };
+    }
+  }
+  return session;
+}
