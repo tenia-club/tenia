@@ -85,7 +85,7 @@ async function renderPin(root, state, app) {
       : mode === 'new' ? (logo ? '로고에서 4곳을 차례로 눌러 새 암호를 정해 주세요' : '새 암호 4자리를 정해 주세요') : '한 번 더 똑같이 눌러 주세요';
     const sub = mode === 'enter' ? (logo ? '정해 둔 부위 4곳을 차례로 누르세요' : '회원명단과 순위는 암호로 잠겨 있어요')
       : mode === 'again' ? '처음과 같은 순서로 눌러요'
-      : logo ? '예: 코 → 라켓 → 목도리 → 꼬리. 글자 T·E·N·I·A·CLUB도 눌러져요' : '이 탭을 열 때마다 입력해요';
+      : logo ? '누르는 곳: 테니아 · 클럽 · 얼굴 · 라켓헤드 · 왼쪽다리 · 배경쪽 목도리 · 꼬리 (같은 곳을 또 눌러도 돼요)' : '이 탭을 열 때마다 입력해요';
     box.classList.toggle('logo', logo);
     box.replaceChildren(...[
       mode === 'new' ? h('div', { class: 'seg', style: { marginBottom: '12px' } },
