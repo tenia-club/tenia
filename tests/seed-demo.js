@@ -1,9 +1,9 @@
-// 연습용 가짜 데이터: 회원 20명 + 지난 토요일 모임 8번(자동 대진·점수까지)
+// 연습용 가짜 데이터: 회원 20명 + 지난 토요일 모임 8번(자동 대진·점수까지) + 다가오는 토요일 모임(자동 대진, 점수 없음)
 // 쓰는 법(PC 크롬 개발자 도구 콘솔): (await import('/tests/seed-demo.js')).seedDemo()
 // 주의: 이 브라우저에 있던 회원·기록이 모두 지워지고 연습 데이터로 바뀐다
 import { openStore, SCHEMA_VERSION } from '../js/store.js';
 import { makeRng } from '../js/core/rng.js';
-import { roundTimes, availableRounds } from '../js/core/time.js';
+import { roundTimes, availableRounds, nextSaturday } from '../js/core/time.js';
 import { generateSchedule, splitTeams, GRADE_POINTS } from '../js/core/schedule.js';
 import { cumulativeStats } from '../js/core/stats.js';
 import { rankMembers, gradesFromRanking } from '../js/core/ranking.js';
@@ -21,6 +21,8 @@ const PLAN = [
 ];
 
 export function buildDemo(seed = 20261217) {
+  const upcoming = nextSaturday(new Date());
+  const plan = upcoming > PLAN[PLAN.length - 1][0] ? [...PLAN, [upcoming, 'rotation', { noScore: true }]] : PLAN;
   const rnd = makeRng(seed);
   const pick = (arr) => arr[Math.floor(rnd() * arr.length)];
   // 회원마다 숨은 실력(점수 만들 때만 씀)
@@ -32,7 +34,7 @@ export function buildDemo(seed = 20261217) {
       status: i === 19 ? 'paused' : 'regular', gender: FEMALE.has(name) ? 'F' : 'M', birthYear: 1962 + Math.floor(rnd() * 34) };
   });
   const sessions = [];
-  PLAN.forEach(([date, mode], si) => {
+  plan.forEach(([date, mode, opt], si) => {
     const before = sessions.filter((x) => x.date < date);
     const ranked = rankMembers(members, cumulativeStats(before, {}));
     const grades = gradesFromRanking(ranked);
@@ -79,7 +81,7 @@ export function buildDemo(seed = 20261217) {
     s.rounds = out.rounds; s.warnings = out.warnings;
     // 점수: 실력 합이 높은 팀이 이길 가능성이 크게
     const power = (team) => team.reduce((t, p) => t + (skill[p] || 2) + (GRADE_POINTS[s.grades[p]] || 2) * 0.3, 0);
-    for (const r of s.rounds) for (const m of r.matches) {
+    if (!opt?.noScore) for (const r of s.rounds) for (const m of r.matches) {
       if (m.a.some((p) => !p) || m.b.some((p) => !p)) continue;
       const pa = power(m.a), pb = power(m.b);
       const aWins = rnd() < pa / (pa + pb);
