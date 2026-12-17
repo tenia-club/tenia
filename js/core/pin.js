@@ -13,7 +13,7 @@ export const LOGO_ZONES = [
   { id: 'face', label: '얼굴', box: [78, 230, 272, 338] },
   { id: 'scarf', label: '배경쪽 목도리', box: [300, 286, 418, 364] },
   { id: 'racket', label: '라켓헤드', box: [118, 360, 272, 488] },
-  { id: 'leftLeg', label: '왼쪽다리', box: [86, 466, 216, 536] },
+  { id: 'rightLeg', label: '오른쪽다리', box: [204, 488, 306, 594] },
   { id: 'tail', label: '꼬리', box: [318, 476, 488, 552] },
   { id: 'tenia', label: '테니아', box: [54, 48, 446, 196] },
 ];
