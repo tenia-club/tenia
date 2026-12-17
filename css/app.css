@@ -298,3 +298,10 @@ p.small { font-size: 12px; }
 .att-cell .day-rec { flex-wrap: nowrap; white-space: nowrap; overflow: hidden; }
 .confirm-msg { white-space: pre-line; }
 textarea.text-in { width: 100%; font: inherit; resize: vertical; }
+
+/* 로고 암호 */
+.pinpad.logo { max-width: 460px; }
+.logo-pad { position: relative; border-radius: 18px; overflow: hidden; touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: pointer; }
+.logo-pad img { display: block; width: 100%; height: auto; pointer-events: none; }
+.tap-dot { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 50%; background: rgba(31, 77, 58, .35); animation: tapdot .4s ease-out forwards; pointer-events: none; }
+@keyframes tapdot { from { transform: scale(.4); opacity: 1; } to { transform: scale(1.3); opacity: 0; } }

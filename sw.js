@@ -1,8 +1,8 @@
 // 오프라인 캐시. 앱을 고쳐서 올릴 때마다 CACHE 버전을 올린다.
-const CACHE = 'tenia-v9';
+const CACHE = 'tenia-v10';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
-  'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
+  'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'icons/logo.jpg',
   'js/store.js',
   'js/core/time.js', 'js/core/rng.js', 'js/core/score.js', 'js/core/stats.js', 'js/core/ranking.js',
   'js/core/partners.js', 'js/core/schedule.js', 'js/core/session-ops.js', 'js/core/roster.js', 'js/core/fees.js', 'js/core/levels.js', 'js/core/import.js', 'js/ui/tab-fees.js', 'js/core/pin.js',

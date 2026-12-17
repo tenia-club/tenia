@@ -2,7 +2,7 @@
 import { h, pct, uid, dateLabel } from './util.js';
 import { guestRoster, memberStatus, STATUS_LABEL } from '../core/roster.js';
 import { pickOption, confirmDialog, promptText, toast } from './picker.js';
-import { hashPin, isValidPin } from '../core/pin.js';
+import { hashPin, hashLogoPin, logoZoneAt } from '../core/pin.js';
 import { cumulativeStats } from '../core/stats.js';
 import { rankMembers, gradesFromRanking } from '../core/ranking.js';
 import { levelsFor } from './tab-bracket.js';
@@ -25,35 +25,76 @@ export async function render(root, state, app) {
 }
 
 // ── 암호 ──────────────────────────────────────────
+// 암호는 두 가지: 숫자 4자리(digits) 또는 로고 부위 4곳 누르기(logo). 정할 때 고른다
 async function renderPin(root, state, app) {
   const saved = await state.store.getSetting('pinHash');
+  const savedKind = (await state.store.getSetting('pinKind')) || 'digits';
   let mode = saved ? 'enter' : 'new';
+  let kind = saved ? savedKind : 'logo';
   let first = null;
-  let digits = '';
-  const title = h('h2', {});
-  const sub = h('p', { class: 'muted' });
-  const dots = h('div', { class: 'pin-dots' });
-  const paint = () => {
-    title.textContent = mode === 'enter' ? '암호 4자리' : mode === 'new' ? '새 암호 4자리를 정해 주세요' : '한 번 더 입력해 주세요';
-    sub.textContent = mode === 'enter' ? '회원명단과 순위는 암호로 잠겨 있어요' : '이 탭을 열 때마다 입력해요';
-    dots.replaceChildren(...[0, 1, 2, 3].map((i) => h('span', { class: i < digits.length ? 'f' : '' })));
-  };
-  const press = async (d) => {
-    if (d === 'del') digits = digits.slice(0, -1);
-    else if (digits.length < 4) digits += d;
-    paint();
-    if (digits.length < 4 || !isValidPin(digits)) return;
-    const pin = digits; digits = '';
+  let seq = [];
+  const box = h('div', { class: 'pinpad panel' });
+  root.append(box);
+
+  const finishEntry = async () => {
+    const pin = seq; seq = [];
+    const hash = kind === 'logo' ? await hashLogoPin(pin) : await hashPin(pin.join(''));
     if (mode === 'enter') {
-      if ((await hashPin(pin)) === saved) { state.unlocked = true; app.rerender(); }
-      else { toast('암호가 맞지 않아요'); paint(); }
-    } else if (mode === 'new') { first = pin; mode = 'again'; paint(); }
-    else if (pin === first) { await state.store.setSetting('pinHash', await hashPin(pin)); state.unlocked = true; toast('암호를 정했어요'); app.rerender(); }
-    else { toast('두 번 입력한 암호가 달라요. 처음부터 다시 정해 주세요'); mode = 'new'; first = null; paint(); }
+      if (hash === saved) { state.unlocked = true; app.rerender(); return; }
+      toast('암호가 맞지 않아요');
+    } else if (mode === 'new') { first = hash; mode = 'again'; }
+    else if (hash === first) {
+      await state.store.setSetting('pinHash', hash);
+      await state.store.setSetting('pinKind', kind);
+      state.unlocked = true; toast('암호를 정했어요'); app.rerender(); return;
+    } else { toast('두 번 입력한 암호가 달라요. 처음부터 다시 정해 주세요'); mode = 'new'; first = null; }
+    paint();
   };
-  const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'del'];
-  root.append(h('div', { class: 'pinpad panel' }, title, sub, dots,
-    h('div', { class: 'pin-keys' }, keys.map((k) => k === '' ? h('span') : h('button', { onclick: () => press(k) }, k === 'del' ? '⌫' : k)))));
+  const press = (k) => {
+    if (k === 'del') seq = seq.slice(0, -1);
+    else if (seq.length < 4) seq = [...seq, k];
+    paintDots();
+    if (seq.length === 4) setTimeout(finishEntry, 150);
+  };
+
+  const dots = h('div', { class: 'pin-dots' });
+  const paintDots = () => dots.replaceChildren(...[0, 1, 2, 3].map((i) => h('span', { class: i < seq.length ? 'f' : '' })));
+
+  function logoPad() {
+    const img = h('img', { src: 'icons/logo.jpg', alt: '테니아 로고', draggable: 'false' });
+    const pad = h('div', { class: 'logo-pad' }, img);
+    pad.addEventListener('pointerdown', (e) => {
+      const r = img.getBoundingClientRect();
+      const zone = logoZoneAt((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+      if (!zone) return;
+      const dot = h('span', { class: 'tap-dot', style: { left: `${e.clientX - r.left}px`, top: `${e.clientY - r.top}px` } });
+      pad.append(dot); setTimeout(() => dot.remove(), 400);
+      press(zone);
+    });
+    return pad;
+  }
+  function digitPad() {
+    const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'del'];
+    return h('div', { class: 'pin-keys' }, keys.map((k) => k === '' ? h('span') : h('button', { onclick: () => press(k) }, k === 'del' ? '⌫' : k)));
+  }
+
+  function paint() {
+    seq = []; paintDots();
+    const logo = kind === 'logo';
+    const title = mode === 'enter' ? (logo ? '로고 암호' : '암호 4자리')
+      : mode === 'new' ? (logo ? '로고에서 4곳을 차례로 눌러 새 암호를 정해 주세요' : '새 암호 4자리를 정해 주세요') : '한 번 더 똑같이 눌러 주세요';
+    const sub = mode === 'enter' ? (logo ? '정해 둔 부위 4곳을 차례로 누르세요' : '회원명단과 순위는 암호로 잠겨 있어요')
+      : mode === 'again' ? '처음과 같은 순서로 눌러요'
+      : logo ? '예: 코 → 라켓 → 목도리 → 꼬리. 글자 T·E·N·I·A·CLUB도 눌러져요' : '이 탭을 열 때마다 입력해요';
+    box.classList.toggle('logo', logo);
+    box.replaceChildren(...[
+      mode === 'new' ? h('div', { class: 'seg', style: { marginBottom: '12px' } },
+        h('button', { class: logo ? 'on' : '', onclick: () => { kind = 'logo'; paint(); } }, '로고 누르기'),
+        h('button', { class: logo ? '' : 'on', onclick: () => { kind = 'digits'; paint(); } }, '숫자 4자리')) : null,
+      h('h2', {}, title), h('p', { class: 'muted' }, sub), dots,
+      logo ? logoPad() : digitPad(),
+      logo ? h('div', { class: 'row', style: { justifyContent: 'center', marginTop: '10px' } }, h('button', { class: 'ghost', onclick: () => press('del') }, '⌫ 하나 지우기')) : null].filter(Boolean));
+  }
   paint();
 }
 
@@ -237,7 +278,7 @@ function renderSettings(root, state, app) {
 }
 
 async function changePin(state, app) {
-  if (!(await confirmDialog('새 암호를 정할까요? 다음에 이 탭을 열 때 새 암호를 두 번 입력해요.', '새로 정하기'))) return;
+  if (!(await confirmDialog('새 암호를 정할까요? 로고 누르기나 숫자 4자리 중에서 골라 두 번 입력해요.', '새로 정하기'))) return;
   await state.store.setSetting('pinHash', null);
   state.unlocked = false;
   app.rerender();

@@ -31,3 +31,13 @@ test('순위: 수기순위가 자동순위보다 우선', () => {
   const r = rankMembers([{ id: 'a', name: '가' }, { id: 'b', name: '나' }, { id: 'c', name: '다', manualRank: 1 }], [row('a', 5, 0), row('b', 3, 2), row('c', 0, 5)]);
   eq(r.map((x) => [x.memberId, x.finalRank]), [['c', 1], ['a', 2], ['b', 3]]);
 });
+
+import { logoZoneAt, isValidLogoPin, hashLogoPin, hashPin, LOGO_ZONES } from '../js/core/pin.js';
+const at = (x, y) => logoZoneAt(x / 492, y / 610);
+test('로고 암호: 부위 찾기', () => eq([at(110, 285), at(235, 262), at(380, 325), at(400, 515), at(100, 120), at(230, 195), at(20, 20)], ['nose', 'eye', 'scarf', 'tail', 'T', 'club', null]));
+test('로고 암호: 부위 id는 서로 다름', () => eq(new Set(LOGO_ZONES.map((z) => z.id)).size, LOGO_ZONES.length));
+test('로고 암호: 4곳이어야 함', () => eq([isValidLogoPin(['nose', 'eye', 'tail', 'A']), isValidLogoPin(['nose', 'eye']), isValidLogoPin(['x', 'eye', 'tail', 'A'])], [true, false, false]));
+test('로고 암호: 순서가 다르면 다른 암호, 숫자 암호와도 다름', async () => {
+  const a = await hashLogoPin(['nose', 'eye', 'tail', 'A']), b = await hashLogoPin(['eye', 'nose', 'tail', 'A']);
+  eq([a === b, a === (await hashPin('1234')), a === (await hashLogoPin(['nose', 'eye', 'tail', 'A']))], [false, false, true]);
+});
