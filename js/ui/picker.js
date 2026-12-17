@@ -55,17 +55,18 @@ export function confirmDialog(message, okLabel = '확인', cancelLabel = '취소
 }
 
 // 키보드 입력이 꼭 필요한 곳(회원 등록, 게스트 이름)에만 쓴다
-export function promptText({ title, value = '', placeholder = '', inputmode = 'text' }) {
+export function promptText({ title, value = '', placeholder = '', inputmode = 'text', multiline = false }) {
   return new Promise((resolve) => {
     let close;
-    const input = h('input', { type: 'text', value, placeholder, inputmode, class: 'text-in' });
+    const input = multiline ? h('textarea', { placeholder, rows: 6, class: 'text-in' }) : h('input', { type: 'text', value, placeholder, inputmode, class: 'text-in' });
+    if (multiline) input.value = value;
     const finish = (v) => { close(); resolve(v); };
     const box = h('div', { class: 'sheet small' },
       h('h3', {}, title), input,
       h('div', { class: 'row end' },
         h('button', { class: 'secondary', onclick: () => finish(null) }, '취소'),
         h('button', { class: 'primary', onclick: () => finish(input.value.trim() || null) }, '확인')));
-    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') finish(input.value.trim() || null); });
+    if (!multiline) input.addEventListener('keydown', (e) => { if (e.key === 'Enter') finish(input.value.trim() || null); });
     close = overlay(box, () => finish(null));
     setTimeout(() => input.focus(), 50);
   });

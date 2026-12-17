@@ -7,6 +7,7 @@ import { cumulativeStats } from '../core/stats.js';
 import { rankMembers, gradesFromRanking } from '../core/ranking.js';
 import { levelsFor } from './tab-bracket.js';
 import { todayISO } from '../core/time.js';
+import { rowsToMembers, parseDelimited, readTableFile, mergeMembers } from '../core/import.js';
 
 export async function render(root, state, app) {
   if (!state.unlocked) return renderPin(root, state, app);
@@ -66,16 +67,17 @@ function renderList(root, state, app) {
   const levels = levelsFor({ id: null, date: '9999-12-31', mode: 'level' }, state);
   root.append(h('div', { class: 'panel' },
     h('div', { class: 'panel-head' }, h('h2', {}, `회원명단 · 정회원 ${count('regular')}명` + (count('paused') ? ` · 휴회회원 ${count('paused')}명` : '')), h('div', { class: 'spacer' }),
+      h('button', { class: 'secondary', onclick: () => importFile(state, app) }, '엑셀·파일 불러오기'),
       h('button', { class: 'secondary', onclick: () => addMany(state, app) }, '여러 명 추가'),
       h('button', { class: 'primary', onclick: () => addOne(state, app) }, '+ 회원 추가')),
     members.length === 0 ? h('p', { class: 'empty' }, '아직 회원이 없어요. "+ 회원 추가"를 눌러 시작하세요.') :
     h('table', { class: 'list' },
-      h('thead', {}, h('tr', {}, h('th', {}, '이름'), h('th', {}, '연락처'), h('th', {}, '레벨'), h('th', {}, '출생연도'), h('th', {}, '상태'), h('th', {}, ''))),
+      h('thead', {}, h('tr', {}, h('th', {}, '이름'), h('th', {}, '출생연도'), h('th', {}, '연락처'), h('th', {}, '레벨'), h('th', {}, '상태'), h('th', {}, ''))),
       h('tbody', {}, members.map((m) => { const st = memberStatus(m); return h('tr', { class: st === 'left' ? 'dim' : '' },
         h('td', {}, h('b', {}, m.name)),
+        h('td', {}, h('button', { class: 'chip' + (m.birthYear ? '' : ' on'), onclick: () => editBirth(m, app) }, m.birthYear ? String(m.birthYear) : '입력')),
         h('td', {}, contactCell(m)),
         h('td', {}, h('span', { class: 'tag group' }, `${levels[m.id] || 'B'}조`), m.levelBase ? h('small', { class: 'muted' }, ' 직접') : null),
-        h('td', {}, h('button', { class: 'chip' + (m.birthYear ? '' : ' on'), onclick: () => editBirth(m, app) }, m.birthYear ? String(m.birthYear) : '입력')),
         h('td', {}, h('span', { class: 'tag status-' + st }, STATUS_LABEL[st])),
         h('td', { class: 'num' }, h('button', { class: 'chip', onclick: () => editMember(m, state, app) }, '수정'))); })))),
   h('div', { class: 'panel' },
@@ -110,13 +112,41 @@ async function addOne(state, app) {
 }
 
 async function addMany(state, app) {
-  const text = await promptText({ title: '이름을 쉼표나 띄어쓰기로 구분해 넣어 주세요', placeholder: '김민수, 이지은, 박서준' });
+  const text = await promptText({ title: '이름을 쉼표나 띄어쓰기로 구분해 넣거나, 엑셀·구글 시트에서 표를 복사해 붙여 넣어 주세요', placeholder: '김민수, 이지은, 박서준', multiline: true });
   if (!text) return;
+  // 엑셀·구글 시트에서 복사한 표(칸 사이 탭)면 이름·연락처·출생연도를 함께 읽는다
+  if (text.includes('\t')) return importRows(rowsToMembers(parseDelimited(text)), state, app);
   const names = [...new Set(text.split(/[,\s]+/).map((x) => x.trim()).filter(Boolean))];
   for (const name of names) await state.store.putMember({ id: uid('m'), name, phone: '', manualRank: null, active: true, status: 'regular' });
   await app.refresh();
   const dup = names.filter((n) => state.members.filter((m) => m.name === n).length > 1);
   toast(`${names.length}명을 추가했어요` + (dup.length ? ` · 같은 이름 주의: ${dup.join(', ')}` : ''));
+  app.rerender();
+}
+
+// 엑셀(.xlsx)·CSV 파일에서 불러오기. 태블릿에서는 파일 고르기 창에서 구글 드라이브도 고를 수 있다
+function importFile(state, app) {
+  const input = h('input', { type: 'file', accept: '.xlsx,.csv,.tsv,.txt,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,text/plain', style: { display: 'none' } });
+  input.onchange = async () => {
+    const f = input.files[0]; input.remove();
+    if (!f) return;
+    try { await importRows(rowsToMembers(await readTableFile(f)), state, app); }
+    catch (e) { toast(e.message || '파일을 읽지 못했어요'); }
+  };
+  document.body.append(input);
+  input.click();
+}
+
+async function importRows(list, state, app) {
+  if (!list.length) { toast('이름 칸을 찾지 못했어요. 첫 줄에 "이름" 제목을 넣거나 이름 열을 맨 앞에 두세요'); return; }
+  const { added, updated } = mergeMembers(state.members, list, () => uid('m'));
+  if (!added.length && !updated.length) { toast(`${list.length}명 모두 이미 같은 내용으로 있어요`); return; }
+  const preview = list.slice(0, 5).map((x) => [x.name, x.birthYear, x.phone].filter(Boolean).join(' · ')).join('\n');
+  const msg = `${list.length}명을 읽었어요.\n새 회원 ${added.length}명 추가` + (updated.length ? `, 이미 있는 ${updated.length}명은 연락처·출생연도만 바꿔요` : '') + `.\n\n${preview}${list.length > 5 ? '\n…' : ''}`;
+  if (!(await confirmDialog(msg, '불러오기'))) return;
+  for (const m of [...added, ...updated]) await state.store.putMember(m);
+  await app.refresh();
+  toast(`새 회원 ${added.length}명 추가` + (updated.length ? ` · ${updated.length}명 고침` : ''));
   app.rerender();
 }
 
@@ -168,12 +198,12 @@ function renderRank(root, state, app) {
     h('div', { class: 'panel-head' }, h('h2', {}, '순위'), h('span', { class: 'muted' }, '자동순위는 누적 승률(3경기 이상), 수기순위가 있으면 그것을 우선해요. 등급은 위에서부터 1/3씩 A·B·C.')),
     ranked.length === 0 ? h('p', { class: 'empty' }, '회원을 먼저 추가해 주세요') :
     h('table', { class: 'list' },
-      h('thead', {}, h('tr', {}, ['순위', '이름', '자동순위', '수기순위', '누적승률', '경기', '등급'].map((t, i) => h('th', { class: i >= 2 && i !== 4 ? 'num' : '' }, t)))),
+      h('thead', {}, h('tr', {}, ['순위', '이름', '수기순위', '자동순위', '누적승률', '경기', '등급'].map((t, i) => h('th', { class: i >= 2 && i !== 4 ? 'num' : '' }, t)))),
       h('tbody', {}, ranked.map((r) => h('tr', { class: r.insufficient && r.finalRank == null ? 'dim' : '' },
         h('td', {}, r.finalRank ?? '기록 부족'),
         h('td', {}, h('b', {}, byId.get(r.memberId)?.name)),
-        h('td', { class: 'num' }, r.autoRank ?? '-'),
         h('td', { class: 'num' }, h('button', { class: 'chip' + (r.manualRank ? ' on' : ''), onclick: () => setManual(byId.get(r.memberId), ranked.length, app) }, r.manualRank ?? '입력')),
+        h('td', { class: 'num' }, r.autoRank ?? '-'),
         h('td', {}, r.row.games ? `${pct(r.row.winRate)} (${r.row.wins}-${r.row.losses})` : '-'),
         h('td', { class: 'num' }, r.row.games),
         h('td', { class: 'num' }, h('span', { class: 'grade ' + grades[r.memberId] }, grades[r.memberId]))))))));

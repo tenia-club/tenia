@@ -291,3 +291,10 @@ p.small { font-size: 12px; }
 .pp-bal.neg, .pp-chip.neg { color: #b3261e; }
 .pp-chip.neg { border-color: #efb9b3; background: #fdecea; }
 .date-more { font-weight: 800; background: var(--green-soft); color: var(--green); }
+
+/* 오늘 참가자 칸: 이름·늦참·승패는 각각 한 줄로만(넘치면 … 처리, 칸이 늘어나지 않게) */
+.att-cell .att-lines { display: flex; flex-direction: column; min-width: 0; width: 100%; overflow: hidden; }
+.att-cell .ln { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.att-cell .day-rec { flex-wrap: nowrap; white-space: nowrap; overflow: hidden; }
+.confirm-msg { white-space: pre-line; }
+textarea.text-in { width: 100%; font: inherit; resize: vertical; }

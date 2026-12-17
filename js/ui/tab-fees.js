@@ -95,8 +95,8 @@ export function render(root, state, app) {
     : h('td', { class: 'num' }, won(amount));
 
   const nameOf = (r) => (r.memberId ? byId.get(r.memberId)?.name ?? '(탈퇴)' : r.guestName);
-  // 순서는 게임비(패)로만 정한다. 지각비·불참 벌금은 순서에 영향 없음
-  const people = [...sel.people].sort((a, b) => b.game - a.game || b.losses - a.losses || nameOf(a).localeCompare(nameOf(b), 'ko'));
+  // 순서는 회원 가나다순, 게스트는 맨 아래(게스트끼리 가나다순). 순위 칸은 게임비(패)로만 정한다
+  const people = [...sel.people].sort((a, b) => (!a.memberId) - (!b.memberId) || nameOf(a).localeCompare(nameOf(b), 'ko'));
   const sum = (f) => people.reduce((n, x) => n + x[f], 0);
   root.append(h('div', { class: 'panel' },
     h('div', { class: 'panel-head' }, h('h2', {}, `${periodLabel(sel.period, kind)} 게임비 · 합계 ${won(sel.total)}`), sel.unpaid ? h('span', { class: 'tag bad big' }, `미납 ${won(sel.unpaid)}`) : sel.total ? h('span', { class: 'tag ok big' }, '모두 납부') : null,
@@ -125,9 +125,7 @@ export function render(root, state, app) {
 
 // 게임비가 같으면 같은 순위
 function feeRank(rows, i) {
-  let k = i;
-  while (k > 0 && rows[k - 1].game === rows[i].game) k--;
-  return k + 1;
+  return 1 + rows.filter((x) => x.game > rows[i].game).length;
 }
 
 // 공유 창을 열어 카톡을 고르게 한다. 공유가 안 되는 기기에서는 글을 복사해 두고 카톡을 연다

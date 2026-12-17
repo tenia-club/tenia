@@ -199,7 +199,9 @@ function attendeePanel(s, state, app, nameOf) {
       const note = a.arrive ? `늦참 ${a.arrive}~` : a.leave ? `~${a.leave} 조퇴` : '';
       const note2 = a.arrive && a.leave ? ` · ~${a.leave} 조퇴` : '';
       grid.append(h('button', { class: 'att-cell filled' + (a.absent ? ' absent' : ''), onclick: () => attendeeMenu(s, a, state, app, nameOf) },
-        h('span', {}, a.absent ? h('span', { class: 'late-mark' }, '불참') : null, lateMark(s, a.pid), s.mode === 'team' && a.team ? h('span', { class: 'side side-' + a.team }, SIDE_LABEL[a.team]) : null, nameOf.el(a.pid), note ? h('span', { class: 'note' }, note + note2) : null, recLine(a.pid)),
+        h('span', { class: 'att-lines' },
+          h('span', { class: 'ln' }, a.absent ? h('span', { class: 'late-mark' }, '불참') : null, lateMark(s, a.pid), s.mode === 'team' && a.team ? h('span', { class: 'side side-' + a.team }, SIDE_LABEL[a.team]) : null, nameOf.el(a.pid)),
+          note ? h('span', { class: 'note ln' }, note + note2) : null, recLine(a.pid)),
         h('span', { class: 'clock', onclick: (e) => { e.stopPropagation(); timeMenu(s, a, state, app, nameOf); } }, '⏰')));
     } else grid.append(h('button', { class: 'att-cell empty-cell', onclick: () => addAttendees(s, state, app) }, '+ 이름'));
   }
