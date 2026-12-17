@@ -98,8 +98,7 @@ export async function seedDemo() {
   const store = await openStore();
   const data = buildDemo();
   // 암호는 그대로 둔다
-  const pin = await store.getSetting('pinHash');
-  if (pin) data.settings.pinHash = pin;
+  for (const k of ['pinHash', 'pinKind']) { const v = await store.getSetting(k); if (v) data.settings[k] = v; }
   await store.importBackup(JSON.stringify(data));
   store.close();
   location.reload();
