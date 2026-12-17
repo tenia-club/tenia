@@ -75,7 +75,7 @@ function renderList(root, state, app) {
         h('td', {}, h('b', {}, m.name)),
         h('td', {}, contactCell(m)),
         h('td', {}, h('span', { class: 'tag group' }, `${levels[m.id] || 'B'}조`), m.levelBase ? h('small', { class: 'muted' }, ' 직접') : null),
-        h('td', { class: 'muted' }, m.birthYear ? String(m.birthYear) : '-'),
+        h('td', {}, h('button', { class: 'chip' + (m.birthYear ? '' : ' on'), onclick: () => editBirth(m, app) }, m.birthYear ? String(m.birthYear) : '입력')),
         h('td', {}, h('span', { class: 'tag status-' + st }, STATUS_LABEL[st])),
         h('td', { class: 'num' }, h('button', { class: 'chip', onclick: () => editMember(m, state, app) }, '수정'))); })))),
   h('div', { class: 'panel' },
@@ -128,13 +128,7 @@ async function editMember(m, state, app) {
   const next = { ...m };
   if (act === 'name') { const v = await promptText({ title: '새 이름', value: m.name }); if (!v) return; next.name = v; }
   if (act === 'phone') { const v = await promptText({ title: '연락처', value: m.phone }); if (v == null) return; next.phone = v; }
-  if (act === 'birth') {
-    const v = await promptText({ title: `${m.name} · 출생연도 (예: 1975)`, value: m.birthYear ? String(m.birthYear) : '' });
-    if (v == null) return;
-    const y = Number(v.trim());
-    if (v.trim() && !(Number.isInteger(y) && y > 1900 && y < 2100)) { toast('네 자리 연도로 넣어 주세요'); return; }
-    next.birthYear = v.trim() ? y : null;
-  }
+  if (act === 'birth') return editBirth(m, app);
   if (act === 'level') {
     const v = await pickOption({ title: `${m.name} · 레벨 (오늘부터 이 레벨로 시작, 다음 승급·강등부터 다시 반영)`, columns: 4, options: [
       ...['A', 'B', 'C'].map((k) => ({ value: k, label: `${k}조`, primary: k === m.levelBase })), { value: '__clear', label: '자동(등급 기준)' }] });
@@ -149,6 +143,19 @@ async function editMember(m, state, app) {
     next.status = v; next.active = v !== 'left';
   }
   await app.saveMember(next);
+  app.rerender();
+}
+
+// 출생연도: 표에서 바로 눌러 넣기. 레벨전 동점일 때 나이로 승급·강등을 정한다
+async function editBirth(m, app) {
+  const v = await promptText({ title: `${m.name} · 출생연도 (예: 1975)`, value: m.birthYear ? String(m.birthYear) : '', inputmode: 'numeric' });
+  if (v == null) return;
+  const t = v.trim();
+  let y = Number(t);
+  if (/^\d{2}$/.test(t)) y = (y > new Date().getFullYear() % 100 ? 1900 : 2000) + y; // 75 → 1975
+  if (t && !(Number.isInteger(y) && y > 1900 && y < 2100)) { toast('네 자리 연도로 넣어 주세요 (예: 1975)'); return; }
+  app.keepScroll = true;
+  await app.saveMember({ ...m, birthYear: t ? y : null });
   app.rerender();
 }
 

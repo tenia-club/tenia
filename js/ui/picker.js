@@ -55,10 +55,10 @@ export function confirmDialog(message, okLabel = '확인', cancelLabel = '취소
 }
 
 // 키보드 입력이 꼭 필요한 곳(회원 등록, 게스트 이름)에만 쓴다
-export function promptText({ title, value = '', placeholder = '' }) {
+export function promptText({ title, value = '', placeholder = '', inputmode = 'text' }) {
   return new Promise((resolve) => {
     let close;
-    const input = h('input', { type: 'text', value, placeholder, class: 'text-in' });
+    const input = h('input', { type: 'text', value, placeholder, inputmode, class: 'text-in' });
     const finish = (v) => { close(); resolve(v); };
     const box = h('div', { class: 'sheet small' },
       h('h3', {}, title), input,
