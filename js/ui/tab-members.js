@@ -167,7 +167,8 @@ async function addMany(state, app) {
 
 // 엑셀(.xlsx)·CSV 파일에서 불러오기. 태블릿에서는 파일 고르기 창에서 구글 드라이브도 고를 수 있다
 function importFile(state, app) {
-  const input = h('input', { type: 'file', accept: '.xlsx,.csv,.tsv,.txt,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,text/plain', style: { display: 'none' } });
+  // 종류를 걸러 두면 태블릿 구글 드라이브에서 CSV가 숨겨지는 일이 있어 모든 파일을 보여 주고, 내용으로 알아낸다
+  const input = h('input', { type: 'file', style: { display: 'none' } });
   input.onchange = async () => {
     const f = input.files[0]; input.remove();
     if (!f) return;
