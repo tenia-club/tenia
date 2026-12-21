@@ -1,4 +1,4 @@
-// 연습용 가짜 데이터: 회원 20명 + 지난 토요일 모임 8번(자동 대진·점수까지) + 다가오는 토요일 모임(자동 대진, 점수 없음)
+// 연습용 가짜 데이터: 회원 20명 + 지난 토요일 모임 8번(자동 대진·점수까지, 날짜는 오늘 기준) + 다가오는 토요일 모임(자동 대진, 점수 없음)
 // 쓰는 법(PC 크롬 개발자 도구 콘솔): (await import('/tests/seed-demo.js')).seedDemo()
 // 주의: 이 브라우저에 있던 회원·기록이 모두 지워지고 연습 데이터로 바뀐다
 import { openStore, SCHEMA_VERSION } from '../js/store.js';
@@ -14,15 +14,14 @@ const NAMES = ['김민수', '이지은', '박서준', '최유진', '정우성', 
   '한지민', '오세훈', '서강준', '신민아', '권상우', '황정민', '송강호', '배수지', '전도연', '유재석'];
 const FEMALE = new Set(['이지은', '최유진', '윤서연', '임수정', '한지민', '신민아', '배수지', '전도연']);
 const GUESTS = ['홍길동G', '김철수G', '이영희G'];
-// 모임 날짜와 대진 방식: 일반(rotation) · 청백전(team) · 레벨전(level)
-const PLAN = [
-  ['2026-10-24', 'rotation'], ['2026-10-31', 'rotation'], ['2026-11-07', 'rotation'], ['2026-11-14', 'team'],
-  ['2026-11-21', 'level'], ['2026-11-28', 'rotation'], ['2026-12-05', 'level'], ['2026-12-12', 'team'],
-];
+// 대진 방식 순서(지난 모임 8번): 일반(rotation) · 청백전(team) · 레벨전(level)
+const MODES = ['rotation', 'rotation', 'rotation', 'team', 'level', 'rotation', 'level', 'team'];
+const addDays = (iso, n) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
 
 export function buildDemo(seed = 20261217) {
+  // 날짜는 오늘 기준: 다가오는 토요일 앞의 토요일 8번 + 다가오는 토요일(점수 없음)
   const upcoming = nextSaturday(new Date());
-  const plan = upcoming > PLAN[PLAN.length - 1][0] ? [...PLAN, [upcoming, 'rotation', { noScore: true }]] : PLAN;
+  const plan = [...MODES.map((mode, i) => [addDays(upcoming, -7 * (MODES.length - i)), mode]), [upcoming, 'rotation', { noScore: true }]];
   const rnd = makeRng(seed);
   const pick = (arr) => arr[Math.floor(rnd() * arr.length)];
   // 회원마다 숨은 실력(점수 만들 때만 씀)
@@ -60,7 +59,7 @@ export function buildDemo(seed = 20261217) {
     const times = roundTimes(s.start, s.end, s.slotMin);
     let levelOf = null;
     if (mode === 'level') {
-      const firstLevel = PLAN.find(([, md]) => md === 'level')[0];
+      const firstLevel = plan.find(([, md]) => md === 'level')[0];
       const fb = gradesFromRanking(rankMembers(members, cumulativeStats(sessions.filter((x) => x.date < firstLevel), {})));
       levelOf = memberLevels(members, sessions, date, fb);
     }
