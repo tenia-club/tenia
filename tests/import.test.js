@@ -41,3 +41,12 @@ test('로고 암호: 순서가 다르면 다른 암호, 숫자 암호와도 다�
   const a = await hashLogoPin(['face', 'racket', 'tail', 'tenia']), b = await hashLogoPin(['racket', 'face', 'tail', 'tenia']);
   eq([a === b, a === (await hashPin('1234')), a === (await hashLogoPin(['face', 'racket', 'tail', 'tenia']))], [false, false, true]);
 });
+test('구분 칸(제목 없음)·YY.MM.DD 생년월일 읽기', () => {
+  const rows = [['인원', '', '성명', '생년월일', '연락처'], ['1', '회장', '가나다', '77.06.24 양력', '010-1111-2222'], ['2', '정회원', '라마바', '02.03.30 양력', '010.3333-4444'], ['1', '휴회', '사아자', '72.12.17 양력', '010-5555-6666']];
+  const l = rowsToMembers(rows);
+  eq(l.map((x) => x.birthYear).join(), '1977,2002,1972');
+  eq(l.map((x) => x.status).join(), 'regular,regular,paused');
+  eq(l[1].phone, '010-3333-4444');
+  const { added } = mergeMembers([], l, () => 'id');
+  eq(added[2].status, 'paused'); eq(added[2].active, true);
+});

@@ -4,6 +4,11 @@
 const NAME_H = /^(이름|성명|회원명?|name)$/i;
 const PHONE_H = /(연락처|전화|휴대폰|핸드폰|폰|phone|mobile|tel)/i;
 const BIRTH_H = /(출생|생년|태어난|나이|birth|year)/i;
+const STATUS_H = /^(상태|구분|회원구분|status)$/i;
+// 구분 칸의 글자 → 앱의 상태(휴회·탈퇴만 따로, 회장·정회원·준회원 등은 모두 정회원으로)
+const PAUSED = /휴회|휴면/, LEFT = /탈퇴/;
+const looksStatus = (v) => /^(회장|부회장|총무|경기이사|고문|상임고문|정회원|준회원|특별회원|휴회|휴면|탈퇴)$/.test(String(v).trim());
+export const statusOf = (v) => (PAUSED.test(v) ? 'paused' : LEFT.test(v) ? 'left' : v ? 'regular' : null);
 
 // 010-1234-5678 꼴로. 엑셀이 숫자로 바꿔 앞 0이 빠진 1012345678도 살린다
 export function normalizePhone(v) {
@@ -18,7 +23,7 @@ export function normalizeYear(v, now = new Date().getFullYear()) {
   const t = String(v ?? '').trim();
   let m = t.match(/^(19|20)(\d{2})/);
   if (m) { const y = Number(m[1] + m[2]); return y > 1900 && y <= now ? y : null; }
-  m = t.match(/^(\d{2})(\d{4})?$/);
+  m = t.match(/^(\d{2})(\d{4})?$/) || t.match(/^(\d{2})[.\-\/]\d{1,2}[.\-\/]\d{1,2}/);
   if (m) { const yy = Number(m[1]); return (yy > now % 100 ? 1900 : 2000) + yy; }
   return null;
 }
@@ -35,7 +40,7 @@ export function rowsToMembers(rows) {
   const head = rows[0];
   const hi = (re) => head.findIndex((c) => re.test(c));
   if (head.some((c) => NAME_H.test(c))) {
-    col = { name: hi(NAME_H), phone: hi(PHONE_H), birth: hi(BIRTH_H) };
+    col = { name: hi(NAME_H), phone: hi(PHONE_H), birth: hi(BIRTH_H), status: hi(STATUS_H) };
     rows = rows.slice(1);
   } else {
     // 열마다 내용 모양으로 고른다
@@ -47,13 +52,15 @@ export function rowsToMembers(rows) {
     col.name = cols.find((i) => i !== col.phone && i !== col.birth && share(i, looksName) >= 0.5) ?? -1;
   }
   if (col.name < 0) return [];
+  // 제목이 비어 있어도 '정회원·휴회' 같은 글자가 있는 칸을 구분 칸으로
+  if (!(col.status >= 0)) col.status = Array.from({ length: Math.max(...rows.map((r) => r.length)) }, (_, i) => i).find((i) => i !== col.name && rows.filter((r) => looksStatus(r[i] || '')).length / rows.length >= 0.5) ?? -1;
   const seen = new Set();
   const out = [];
   for (const r of rows) {
     const name = (r[col.name] || '').replace(/\s+/g, '');
     if (!name || seen.has(name)) continue;
     seen.add(name);
-    out.push({ name, phone: col.phone >= 0 ? normalizePhone(r[col.phone]) : '', birthYear: col.birth >= 0 ? normalizeYear(r[col.birth]) : null });
+    out.push({ name, phone: col.phone >= 0 ? normalizePhone(r[col.phone]) : '', birthYear: col.birth >= 0 ? normalizeYear(r[col.birth]) : null, ...(col.status >= 0 && r[col.status] ? { status: statusOf(r[col.status]) } : {}) });
   }
   return out;
 }
@@ -163,11 +170,12 @@ export function mergeMembers(existing, incoming, makeId) {
   const added = [], updated = [];
   for (const x of incoming) {
     const m = byName.get(x.name);
-    if (!m) { added.push({ id: makeId(), name: x.name, phone: x.phone || '', birthYear: x.birthYear || null, manualRank: null, active: true, status: 'regular' }); continue; }
+    if (!m) { const st = x.status || 'regular'; added.push({ id: makeId(), name: x.name, phone: x.phone || '', birthYear: x.birthYear || null, manualRank: null, active: st !== 'left', status: st }); continue; }
     const next = { ...m };
     if (x.phone && x.phone !== m.phone) next.phone = x.phone;
     if (x.birthYear && x.birthYear !== m.birthYear) next.birthYear = x.birthYear;
-    if (next.phone !== m.phone || next.birthYear !== m.birthYear) updated.push(next);
+    if (x.status && x.status !== m.status) { next.status = x.status; next.active = x.status !== 'left'; }
+    if (next.phone !== m.phone || next.birthYear !== m.birthYear || next.status !== m.status) updated.push(next);
   }
   return { added, updated };
 }
