@@ -26,11 +26,13 @@ export function rankMembers(members, rows) {
   return [...withKey, ...rest].map(({ name, ...x }) => x);
 }
 
-export function gradesFromRanking(ranked) {
+// 등급: 기본은 자동(순위 위에서부터 1/3씩 A·B·C), 회원에 수기 등급(manualGrade)이 있으면 그것을 우선
+export function gradesFromRanking(ranked, members = []) {
   const grades = {};
   const withRank = ranked.filter((x) => x.finalRank != null);
   const third = Math.ceil(withRank.length / 3);
   withRank.forEach((x, i) => { grades[x.memberId] = i < third ? 'A' : i < third * 2 ? 'B' : 'C'; });
   ranked.filter((x) => x.finalRank == null).forEach((x) => { grades[x.memberId] = 'B'; });
+  for (const m of members) if (m.manualGrade && grades[m.id]) grades[m.id] = m.manualGrade;
   return grades;
 }

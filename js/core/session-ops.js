@@ -1,6 +1,6 @@
 // 모임 데이터 조작 (화면과 분리해 테스트 가능하게)
 export const DEFAULT_CELLS = 25;
-const isKept = (r) => r.locked || r.matches.some((m) => m.score);
+const isKept = (r) => r.locked || r.matches.some((m) => m.score || m.started);
 
 export function newSession(date, sessions) {
   let id = 's_' + date, n = 2;

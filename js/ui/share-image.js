@@ -1,8 +1,8 @@
 // 대진표 이미지(캔버스) 만들기와 공유
 import { dateLabel } from './util.js';
 
-const FONT = "-apple-system, 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', sans-serif";
-const C = { bg: '#f6f4ee', card: '#ffffff', court: '#f3f7f4', green: '#164e34', ink: '#1d2a22', muted: '#6b766f', line: '#dfe7e1', ball: '#d6e83a' };
+const FONT = "'Jua', -apple-system, 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', sans-serif";
+const C = { bg: '#f0fbfb', card: '#ffffff', court: '#f7fcfd', green: '#2b8ea6', ink: '#1f4a5a', muted: '#5f7d88', line: '#cdeaf0', ball: '#9be6b9' };
 
 function restText(s, r, nameOf) {
   return r.rest.filter((p) => s.attendees.some((a) => a.pid === p)).map((pid) => {

@@ -20,7 +20,8 @@ export function pickName({ title, groups, extra = [] }) {
           h('h4', {}, g.label),
           h('div', { class: 'name-grid' }, g.items.map((it) =>
             h('button', { class: 'name-btn' + (it.disabled ? ' disabled' : ''), disabled: !!it.disabled, onclick: () => finish(it.pid) },
-              h('span', {}, it.name), it.note ? h('small', {}, it.note) : null))))),
+              h('span', {}, it.name), it.note ? h('small', {}, it.note) : null,
+              it.balls != null ? h('span', { class: 'balls', title: `${it.balls}경기`, 'aria-label': `${it.balls}경기` }, it.balls ? Array.from({ length: it.balls }, () => h('i', { class: 'ball' })) : h('small', {}, '0경기')) : null))))),
         groups.every((g) => !g.items.length) ? h('p', { class: 'muted' }, '고를 수 있는 사람이 없어요') : null,
         extra.length ? h('div', { class: 'sheet-extra' }, extra.map((x) => h('button', { class: 'secondary', onclick: () => finish(x.value) }, x.label))) : null));
     close = overlay(box, () => finish(null));

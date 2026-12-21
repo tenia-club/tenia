@@ -15,13 +15,13 @@ const currentSession = (state) => pickCurrentSession(state, nextSaturday(new Dat
 
 const timesOf = (s) => roundTimes(s.start, s.end, s.slotMin);
 const hasScore = (r) => r.matches.some((m) => m.score);
-const isKept = (r) => r.locked || hasScore(r);
+const isKept = (r) => r.locked || hasScore(r) || r.matches.some((m) => m.started);
 
 // 등급과 순위는 이 모임 이전 기록으로 정한다(그날 대진 안에서는 바뀌지 않음)
 function gradeContext(session, state) {
   const before = state.sessions.filter((x) => x.date < session.date && x.id !== session.id);
   const ranked = rankMembers(state.members, cumulativeStats(before, {}));
-  return { grades: gradesFromRanking(ranked), order: ranked.map((r) => r.memberId) };
+  return { grades: gradesFromRanking(ranked, state.members), order: ranked.map((r) => r.memberId) };
 }
 
 // 레벨전 회원 레벨: 처음엔 첫 레벨전 시점의 등급(또는 회원명단에서 정한 기본 레벨),
@@ -70,7 +70,10 @@ async function save(session, app) {
 export async function render(root, state, app) {
   const s = orientTeams(currentSession(state));
   const nameOf = makeNameOf(s, state.members);
-  nameOf.el = makeNameView(s, state.members);
+  const nameView = makeNameView(s, state.members);
+  // 참가자 칸에서 고른 사람은 대진표 전체에서 눈에 띄게 표시
+  const hl = state.hlPid?.[s.id];
+  nameOf.el = (pid) => { const e = nameView(pid); if (hl && pid === hl) e.classList.add('hl'); return e; };
   root.append(meetingBar(s, state, app), attendeePanel(s, state, app, nameOf), actionBar(s, state, app));
   if (!s.rounds.length) {
     root.append(h('p', { class: 'empty' }, s.attendees.length < 4 ? '오늘 참가자를 4명 이상 넣으면 대진을 만들 수 있어요' : '"자동 대진" 또는 "빈 대진표(수동)"를 눌러 시작하세요'));
@@ -81,7 +84,9 @@ export async function render(root, state, app) {
   const ctxBase = checkContext(s, state);
   if (s.mode === 'team') root.append(teamBoard(s));
   s.rounds.forEach((r, ri) => root.append(roundView(s, r, ri, ri === nowIdx, ctxBase, state, app, nameOf)));
-  if (s.mode === 'level') root.append(levelPanel(s, state, app, nameOf));
+  const dayPanel = todayPanel(s, nameOf);
+  if (s.mode === 'level') root.append(h('div', { class: 'day-row' }, levelPanel(s, state, app, nameOf), dayPanel));
+  else if (dayPanel) root.append(dayPanel);
   if (nowIdx >= 0 && nowIdx < s.rounds.length && state.scrolledFor !== s.id) {
     state.scrolledFor = s.id;
     setTimeout(() => root.querySelector('.round.now')?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 50);
@@ -185,6 +190,7 @@ function attendeePanel(s, state, app, nameOf) {
     lateCount ? h('span', { class: 'tag warn' }, `늦참·조퇴 ${lateCount}명`) : null,
     s.mode === 'team' ? h('span', { class: 'tag side-blue' }, `청 ${s.attendees.filter((a) => a.team === 'blue').length}`) : null,
     s.mode === 'team' ? h('span', { class: 'tag side-white' }, `백 ${s.attendees.filter((a) => a.team === 'white').length}`) : null,
+    state.hlPid?.[s.id] ? h('button', { class: 'tag hl-off', onclick: () => highlight(s, null, state, app) }, `${nameOf(state.hlPid[s.id])} 표시 끄기 ✕`) : null,
     h('div', { class: 'spacer' }),
     s.mode === 'team' && s.attendees.length ? h('button', { class: 'secondary', onclick: () => autoSplitTeams(s, state, app) }, '팀 자동 나누기') : null,
     open ? h('button', { class: 'ghost', onclick: () => { s.cellCount = cells + 5; save(s, app); } }, '+5칸') : null,
@@ -198,7 +204,7 @@ function attendeePanel(s, state, app, nameOf) {
     if (a) {
       const note = a.arrive ? `늦참 ${a.arrive}~` : a.leave ? `~${a.leave} 조퇴` : '';
       const note2 = a.arrive && a.leave ? ` · ~${a.leave} 조퇴` : '';
-      grid.append(h('button', { class: 'att-cell filled' + (a.absent ? ' absent' : ''), onclick: () => attendeeMenu(s, a, state, app, nameOf) },
+      grid.append(h('button', { class: 'att-cell filled' + (a.absent ? ' absent' : ''), onclick: () => (state.hlPid?.[s.id] === a.pid ? attendeeMenu(s, a, state, app, nameOf) : highlight(s, a.pid, state, app, nameOf)) },
         h('span', { class: 'att-lines' },
           h('span', { class: 'ln' }, a.absent ? h('span', { class: 'late-mark' }, '불참') : null, lateMark(s, a.pid), s.mode === 'team' && a.team ? h('span', { class: 'side side-' + a.team }, SIDE_LABEL[a.team]) : null, nameOf.el(a.pid)),
           note ? h('span', { class: 'note ln' }, note + note2) : null, recLine(a.pid)),
@@ -207,6 +213,15 @@ function attendeePanel(s, state, app, nameOf) {
   }
   if (s.mode === 'team') grid = teamColumns(s, grid);
   return h('div', { class: 'panel' }, head, grid);
+}
+
+// 이름을 누르면 대진표에서 그 사람을 표시한다. 표시된 이름을 한 번 더 누르면 메뉴가 뜬다
+function highlight(s, pid, state, app, nameOf) {
+  if (pid && !s.rounds.length) return attendeeMenu(s, s.attendees.find((a) => a.pid === pid), state, app, nameOf);
+  state.hlPid = { ...(state.hlPid || {}), [s.id]: pid };
+  if (pid) toast(`${nameOf(pid)} 표시 · 한 번 더 누르면 메뉴`);
+  app.keepScroll = true;
+  app.rerender();
 }
 
 async function addAttendees(s, state, app) {
@@ -445,12 +460,12 @@ function roundView(s, r, ri, isNow, ctxBase, state, app, nameOf) {
   else if (r.locked) tags.push(h('button', { class: 'tag', onclick: async () => { if (await confirmDialog(`${ri + 1}라운드를 다시 "다시 섞기" 대상으로 돌릴까요?`, '돌리기')) { r.locked = false; await save(s, app); } } }, '손봄 ✕'));
   if (isNow) tags.push(h('span', { class: 'tag warn' }, '지금'));
   const restPids = r.rest.filter((p) => s.attendees.some((a) => a.pid === p));
-  return h('section', { class: 'round' + (isNow ? ' now' : '') },
+  return h('section', { class: 'round tone-' + (ri % 4) + (isNow ? ' now' : '') + (r.matches.some((m) => m.score || m.started) ? ' going' : '') },
     h('div', { class: 'round-head' }, h('h3', {}, `${ri + 1}라운드`), h('span', { class: 'time' }, r.time), tags),
     r.matches.length ? h('div', { class: 'courts' }, r.matches.map((m) => courtView(s, r, ri, m, issues.filter((i) => i.court === m.court), state, app, nameOf))) :
       h('p', { class: 'muted' }, '이 라운드는 인원이 모자라 경기가 없어요'),
     h('div', { class: 'rest-row' },
-      restPids.length ? h('div', { class: 'rest' }, '휴식: ', h('b', {}, restPids.map((p) => restLabel(s, p, ri, nameOf)).join(', '))) : h('div'),
+      restPids.length ? h('div', { class: 'rest' }, '휴식: ', h('b', {}, restPids.map((p, i) => [i ? ', ' : '', h('span', { class: p === state.hlPid?.[s.id] ? 'hl' : '' }, restLabel(s, p, ri, nameOf))]))) : h('div'),
       h('button', { class: 'ghost small', onclick: () => editExclusions(s, r, ri, state, app, nameOf) },
         (r.excluded || []).length ? `자동제외 ${(r.excluded || []).length}명 ✎` : '자동제외 +')));
 }
@@ -491,19 +506,28 @@ function courtView(s, r, ri, m, issues, state, app, nameOf) {
   const full = [...m.a, ...m.b].every(Boolean);
   const labels = [...new Set(issues.filter((i) => !i.block).map((i) => i.label))];
   const blocks = [...new Set(issues.filter((i) => i.block).map((i) => i.label))];
-  return h('div', { class: 'court' },
-    h('div', { class: 'court-head' }, `${m.court}코트`, m.group && s.mode === 'level' ? h('span', { class: 'tag group' }, `${m.group}조`) : null,
+  const win = m.score ? (m.score.a === 6 ? 'a' : 'b') : null;
+  const res = (t) => (win ? (win === t ? ' win' : ' lose') : '');
+  const stage = win ? ' done' : m.started ? ' live' : ' ready';
+  const askStart = async (e) => {
+    if (m.score || m.started || !full || e.target.closest('button')) return;
+    if (!(await confirmDialog(`${ri + 1}라운드 ${m.court}코트 게임을 시작할까요?\n${m.a.map(nameOf).join('·')}  VS  ${m.b.map(nameOf).join('·')}`, '게임 시작'))) return;
+    m.started = true; await save(s, app);
+  };
+  return h('div', { class: 'court' + stage, onclick: askStart },
+    h('div', { class: 'court-head' }, `${m.court}코트`, win ? h('span', { class: 'tag stage done' }, '끝') : m.started ? h('span', { class: 'tag stage live' }, '진행 중') : null, m.group && s.mode === 'level' ? h('span', { class: 'tag group' }, `${m.group}조`) : null,
       blocks.map((l) => h('span', { class: 'tag bad' }, l)), labels.map((l) => h('span', { class: 'tag warn' }, l)),
       h('div', { class: 'spacer' }),
       h('button', { class: 'ghost small', onclick: () => editExclusions(s, r, ri, state, app, nameOf, m) }, '제외')),
     // 왼쪽 팀 : 오른쪽 팀 — 점수(왼쪽 : 오른쪽)와 같은 방향
     h('div', { class: 'match-row' },
-      h('div', { class: 'team team-a' + sideClass(s, m.a) }, s.mode === 'team' ? h('span', { class: 'team-label' }, '청팀') : null, slot('a', 0), h('span', { class: 'amp' }, '&'), slot('a', 1)),
+      h('div', { class: 'team team-a' + sideClass(s, m.a) + res('a') }, win === 'a' ? h('span', { class: 'win-badge' }, '승리') : null, s.mode === 'team' ? h('span', { class: 'team-label' }, '청팀') : null, slot('a', 0), h('span', { class: 'amp' }, '&'), slot('a', 1)),
       h('div', { class: 'vs' }, h('span', {}, 'VS')),
-      h('div', { class: 'team team-b' + sideClass(s, m.b) }, s.mode === 'team' ? h('span', { class: 'team-label' }, '백팀') : null, slot('b', 0), h('span', { class: 'amp' }, '&'), slot('b', 1))),
+      h('div', { class: 'team team-b' + sideClass(s, m.b) + res('b') }, win === 'b' ? h('span', { class: 'win-badge' }, '승리') : null, s.mode === 'team' ? h('span', { class: 'team-label' }, '백팀') : null, slot('b', 0), h('span', { class: 'amp' }, '&'), slot('b', 1))),
     open ? scorePad(s, m, key, state, app, nameOf) :
+      !m.score && !m.started && full ? h('button', { class: 'score-btn none start-btn', onclick: (e) => { e.stopPropagation(); askStart({ target: e.currentTarget.parentNode }); } }, '▶ 게임 시작') :
       h('button', { class: 'score-btn' + (m.score ? '' : ' none'), disabled: !full, onclick: () => { state.scoreOpen = key; state.scoreDraft = m.score ? { ...m.score } : { a: null, b: null }; state.scoreMsg = ''; app.keepScroll = true; app.rerender(); } },
-        m.score ? `${m.score.a} : ${m.score.b}` : '점수 입력'));
+        m.score ? [h('b', { class: win === 'a' ? 'w' : 'l' }, m.score.a), h('i', {}, ':'), h('b', { class: win === 'b' ? 'w' : 'l' }, m.score.b)] : '점수 입력'));
 }
 
 function sideClass(s, team) {
@@ -524,8 +548,8 @@ function scorePad(s, m, key, state, app, nameOf) {
     }
     app.keepScroll = true; app.rerender();
   };
-  const row = (team) => h('div', {},
-    h('div', { class: 'lbl' }, m[team].map(nameOf).join('·')),
+  const row = (team) => h('div', { class: 'pad-row' + (d[team] === 6 ? ' win' : d[team] != null ? ' lose' : '') },
+    h('div', { class: 'lbl' }, m[team].map(nameOf).join('·'), d[team] === 6 ? h('span', { class: 'win-badge' }, '승리') : null),
     h('div', { class: 'nums' }, [0, 1, 2, 3, 4, 5, 6].map((n) => h('button', { class: d[team] === n ? 'on' : '', onclick: () => pick(team, n) }, n))));
   return h('div', { class: 'score-pad' }, row('a'), row('b'),
     state.scoreMsg ? h('div', { class: 'msg' }, state.scoreMsg) : null,
@@ -544,10 +568,10 @@ async function editSlot(s, r, ri, m, team, i, state, app, nameOf) {
   for (const a of s.attendees) {
     if (a.pid === current) continue;
     const avail = !a.absent && availableRounds(a, times)[ri];
-    const games = `${gamesIn(s, a.pid)}경기`;
+    const balls = gamesIn(s, a.pid);
     if (!avail) away.push({ pid: a.pid, name: nameOf(a.pid), note: a.absent ? '불참' : a.arrive && times[ri] < a.arrive ? '늦참' : '조퇴', disabled: true });
-    else if (where.has(a.pid)) elsewhere.push({ pid: a.pid, name: nameOf(a.pid), note: `${where.get(a.pid).mm.court}코트 · ${games}` });
-    else free.push({ pid: a.pid, name: nameOf(a.pid), note: games });
+    else if (where.has(a.pid)) elsewhere.push({ pid: a.pid, name: nameOf(a.pid), note: `${where.get(a.pid).mm.court}코트`, balls });
+    else free.push({ pid: a.pid, name: nameOf(a.pid), balls });
   }
   const v = await pickName({
     title: `${ri + 1}라운드 ${m.court}코트 · ${current ? nameOf(current) + ' 자리' : '빈 자리'}`,
@@ -576,13 +600,13 @@ function levelPanel(s, state, app, nameOf) {
   const rec = dayRecord(s);
   const recText = (pid) => { const r = rec.get(pid); return r ? `${r.wins}승 ${r.losses}패 · ${ptsText(r.diff)}` : ''; };
   const cell = (L, kind) => {
-    if ((L === 'A' && kind === 'up') || (L === 'C' && kind === 'down')) return h('div', { class: 'lv-cell none' }, kind === 'up' ? '▲ 승급 —' : '▼ 강등 —');
+    if ((L === 'A' && kind === 'up') || (L === 'C' && kind === 'down')) return h('div', { class: 'lv-cell none ' + kind },
+      h('span', { class: 'lv-kind' }, h('em', {}, '—'), h('small', {}, kind === 'up' ? '▲ 승급' : '▼ 강등')), h('span', { class: 'lv-who' }, h('small', {}, kind === 'up' ? '맨 위 조' : '맨 아래 조')));
     const manual = s.levelMoves?.[L]?.[kind] !== undefined;
     const pid = fin[L][kind];
     return h('button', { class: 'lv-cell ' + kind + (manual ? ' manual' : ''), onclick: () => pickMove(s, L, kind, levelOf, auto, recText, nameOf, app) },
-      h('span', { class: 'lv-kind' }, kind === 'up' ? `▲ 승급 → ${LV[LV.indexOf(L) - 1]}조` : `▼ 강등 → ${LV[LV.indexOf(L) + 1]}조`),
-      h('b', {}, pid ? nameOf(pid) : '없음'),
-      h('small', {}, (pid ? recText(pid) + ' · ' : '') + (manual ? '수기' : '자동')));
+      h('span', { class: 'lv-kind' }, h('em', {}, `${LV[LV.indexOf(L) + (kind === 'up' ? -1 : 1)]}조`), h('small', {}, kind === 'up' ? '▲ 승급' : '▼ 강등')),
+      h('span', { class: 'lv-who' }, h('b', {}, pid ? nameOf(pid) : '없음'), h('small', {}, (pid ? (recText(pid) || '경기 없음') + ' · ' : '') + (manual ? '수기' : '자동'))));
   };
   return h('div', { class: 'panel level-moves' },
     h('div', { class: 'panel-head' }, h('h2', {}, '승급 · 강등'), h('span', { class: 'muted' }, '다음 레벨전부터 자동으로 반영돼요. 눌러서 직접 바꿀 수 있어요')),
@@ -592,11 +616,17 @@ function levelPanel(s, state, app, nameOf) {
 }
 
 async function pickMove(s, L, kind, levelOf, auto, recText, nameOf, app) {
-  const people = s.attendees.filter((a) => a.memberId && !a.absent && levelOf[a.pid] === L);
+  const rec = dayRecord(s);
+  const z = { wins: 0, losses: 0, diff: 0 };
+  const r = (pid) => rec.get(pid) || z;
+  // 승급은 승점 높은 순, 강등은 승점 낮은 순
+  const people = s.attendees.filter((a) => a.memberId && !a.absent && levelOf[a.pid] === L)
+    .sort((x, y) => kind === 'up' ? r(y.pid).diff - r(x.pid).diff || r(y.pid).wins - r(x.pid).wins : r(x.pid).diff - r(y.pid).diff || r(y.pid).losses - r(x.pid).losses);
   const a = auto[L][kind];
+  const two = (name, sub) => [h('b', { class: 'opt-name' }, name), sub ? h('small', { class: 'opt-sub' }, sub) : null];
   const v = await pickOption({ title: `${L}조 ${kind === 'up' ? '승급' : '강등'}`, columns: 3, options: [
-    { value: '__auto', label: `자동 (${a ? nameOf(a) : '없음'})` }, { value: 'none', label: '없음' },
-    ...people.map((p) => ({ value: p.pid, label: `${nameOf(p.pid)} · ${recText(p.pid) || '경기 없음'}` }))] });
+    { value: '__auto', label: two('자동', a ? nameOf(a) : '없음') }, { value: 'none', label: two('없음', '') },
+    ...people.map((p) => ({ value: p.pid, label: two(nameOf(p.pid), recText(p.pid) || '경기 없음') }))] });
   if (!v) return;
   const moves = { ...(s.levelMoves || {}) };
   const row = { ...(moves[L] || {}) };
@@ -604,4 +634,26 @@ async function pickMove(s, L, kind, levelOf, auto, recText, nameOf, app) {
   moves[L] = row;
   s.levelMoves = moves;
   await save(s, app);
+}
+
+// ── 오늘의 기록: 최다승·최다패·0패(6:0) 경기 — 점수에서 자동으로 ──
+function todayPanel(s, nameOf) {
+  const scored = s.rounds.flatMap((r, ri) => r.matches.filter((m) => m.score).map((m) => ({ m, ri })));
+  if (!scored.length && s.mode !== 'level') return null;
+  const rec = [...dayRecord(s)].filter(([, r]) => r.wins + r.losses);
+  const top = (key) => { const max = Math.max(0, ...rec.map(([, r]) => r[key])); return max ? rec.filter(([, r]) => r[key] === max).sort((a, b) => (key === 'wins' ? b[1].diff - a[1].diff : a[1].diff - b[1].diff)) : []; };
+  const who = (list, key) => list.length ? list.map(([pid, r]) => h('div', { class: 'td-person' }, h('b', {}, nameOf(pid)), h('small', {}, `${r.wins}승 ${r.losses}패 · ${ptsText(r.diff)}`))) : h('span', { class: 'muted' }, '아직 없어요');
+  const bagels = scored.filter(({ m }) => m.score.a === 0 || m.score.b === 0).map(({ m, ri }) => {
+    const winA = m.score.a > m.score.b;
+    const team = (t) => m[t].filter(Boolean).map(nameOf).join(' · ');
+    return h('div', { class: 'td-bagel' }, h('span', { class: 'td-where' }, `${ri + 1}R ${m.court}코트`),
+      h('span', { class: 'td-team win' }, h('i', {}, '승'), team(winA ? 'a' : 'b')), h('span', { class: 'td-team lose' }, h('i', {}, '패'), team(winA ? 'b' : 'a')));
+  });
+  return h('div', { class: 'panel today-rec' },
+    h('div', { class: 'panel-head' }, h('h2', {}, '오늘의 기록'), h('span', { class: 'muted' }, '점수를 넣으면 자동으로 채워져요')),
+    h('div', { class: 'td-grid' },
+      h('div', { class: 'td-box most-win' }, h('h4', {}, '🏆 최다승'), who(top('wins'))),
+      h('div', { class: 'td-box most-lose' }, h('h4', {}, '💧 최다패'), who(top('losses')))),
+    h('div', { class: 'td-box bagel' }, h('h4', {}, '🥯 0패 경기'),
+      bagels.length ? h('div', { class: 'td-bagels' }, bagels) : h('span', { class: 'muted' }, '아직 없어요')));
 }

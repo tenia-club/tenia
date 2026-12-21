@@ -286,7 +286,7 @@ export function regenerate(session, players, rankOrder, seed, opts = {}) {
   const ids = players.map((p) => p.pid);
   const through = opts.keepThrough ?? -1;
   const keepRounds = session.rounds
-    .filter((r, i) => r.locked || r.matches.some((m) => m.score) || (i <= through && r.matches.length))
+    .filter((r, i) => r.locked || r.matches.some((m) => m.score || m.started) || (i <= through && r.matches.length))
     .map((r) => {
       const playing = r.matches.flatMap((m) => [...m.a, ...m.b]);
       return { ...r, rest: ids.filter((p) => !playing.includes(p)) };

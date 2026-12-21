@@ -102,7 +102,7 @@ async function renderPin(root, state, app) {
 const STATUS_ORDER = { regular: 0, paused: 1, left: 2 };
 
 function renderList(root, state, app) {
-  const members = [...state.members].sort((a, b) => STATUS_ORDER[memberStatus(a)] - STATUS_ORDER[memberStatus(b)] || a.name.localeCompare(b.name, 'ko'));
+  const members = [...state.members].sort((a, b) => STATUS_ORDER[memberStatus(a)] - STATUS_ORDER[memberStatus(b)] || (a.birthYear || 9999) - (b.birthYear || 9999) || a.name.localeCompare(b.name, 'ko'));
   const count = (k) => members.filter((m) => memberStatus(m) === k).length;
   const guests = guestRoster(state.sessions);
   const levels = levelsFor({ id: null, date: '9999-12-31', mode: 'level' }, state);
@@ -233,10 +233,10 @@ async function editBirth(m, app) {
 // ── 순위 ──────────────────────────────────────────
 function renderRank(root, state, app) {
   const ranked = rankMembers(state.members, cumulativeStats(state.sessions, {}));
-  const grades = gradesFromRanking(ranked);
+  const grades = gradesFromRanking(ranked, state.members);
   const byId = new Map(state.members.map((m) => [m.id, m]));
   root.append(h('div', { class: 'panel' },
-    h('div', { class: 'panel-head' }, h('h2', {}, '순위'), h('span', { class: 'muted' }, '자동순위는 누적 승률(3경기 이상), 수기순위가 있으면 그것을 우선해요. 등급은 위에서부터 1/3씩 A·B·C.')),
+    h('div', { class: 'panel-head' }, h('h2', {}, '순위'), h('span', { class: 'muted' }, '자동순위는 누적 승률(3경기 이상), 수기순위가 있으면 그것을 우선해요. 등급은 자동(위에서부터 1/3씩 A·B·C)이고, 등급을 눌러 직접 정할 수도 있어요.')),
     ranked.length === 0 ? h('p', { class: 'empty' }, '회원을 먼저 추가해 주세요') :
     h('table', { class: 'list' },
       h('thead', {}, h('tr', {}, ['순위', '이름', '수기순위', '자동순위', '누적승률', '경기', '등급'].map((t, i) => h('th', { class: i >= 2 && i !== 4 ? 'num' : '' }, t)))),
@@ -247,7 +247,17 @@ function renderRank(root, state, app) {
         h('td', { class: 'num' }, r.autoRank ?? '-'),
         h('td', {}, r.row.games ? `${pct(r.row.winRate)} (${r.row.wins}-${r.row.losses})` : '-'),
         h('td', { class: 'num' }, r.row.games),
-        h('td', { class: 'num' }, h('span', { class: 'grade ' + grades[r.memberId] }, grades[r.memberId]))))))));
+        h('td', { class: 'num' }, h('button', { class: 'grade-btn' + (byId.get(r.memberId)?.manualGrade ? ' manual' : ''), onclick: () => setGrade(byId.get(r.memberId), app) },
+          h('span', { class: 'grade ' + grades[r.memberId] }, grades[r.memberId]), h('small', {}, byId.get(r.memberId)?.manualGrade ? '직접' : '자동')))))))));
+}
+
+async function setGrade(member, app) {
+  const options = [{ value: 'auto', label: '자동', primary: !member.manualGrade }, ...['A', 'B', 'C'].map((k) => ({ value: k, label: k, primary: member.manualGrade === k }))];
+  const v = await pickOption({ title: `${member.name} · 등급 (자동은 순위로 정해져요)`, options, columns: 4 });
+  if (v == null) return;
+  app.keepScroll = true;
+  await app.saveMember({ ...member, manualGrade: v === 'auto' ? null : v });
+  app.rerender();
 }
 
 async function setManual(member, count, app) {
