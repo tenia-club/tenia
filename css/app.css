@@ -630,3 +630,12 @@ body { letter-spacing: 0; }
   .attendee-grid, .team-col .attendee-grid { grid-template-columns: 1fr 1fr; }
   table.list { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
 }
+.sheet .muted { white-space: pre-line; }
+/* 핸드폰: 제목은 한 줄 차지, 버튼은 아래로, 표 글자는 쪼개지 않기 */
+@media (max-width: 600px) {
+  .panel-head { flex-wrap: wrap; gap: 8px; }
+  .panel-head > h2 { flex: 1 0 auto; max-width: 100%; }
+  .panel-head > .row, .panel .row { flex-wrap: wrap; }
+  table.list td, table.list th, .tag { white-space: nowrap; }
+  table.list .contact { flex-wrap: nowrap; }
+}

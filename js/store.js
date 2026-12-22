@@ -39,7 +39,8 @@ export async function openStore(dbName = 'tenia') {
       const settings = Object.fromEntries(keys.map((k, i) => [k, values[i]]));
       return JSON.stringify({ app: 'tenia', schemaVersion: SCHEMA_VERSION, exportedAt: new Date().toISOString(), members: await all('members'), sessions: await all('sessions'), settings });
     },
-    async importBackup(json) {
+    // 백업 글자를 읽고 검사만 한다
+    readBackup(json) {
       let data;
       try { data = JSON.parse(json); } catch { throw new Error('백업 파일을 읽을 수 없어요'); }
       if (!data || !Array.isArray(data.members) || !Array.isArray(data.sessions) || typeof data.schemaVersion !== 'number') throw new Error('테니아대진표 백업 파일이 아니에요');
@@ -48,6 +49,17 @@ export async function openStore(dbName = 'tenia') {
       const badMember = data.members.some((m) => !m || typeof m.id !== 'string' || typeof m.name !== 'string');
       const badSession = data.sessions.some((s) => !s || typeof s.id !== 'string' || typeof s.date !== 'string' || !Array.isArray(s.attendees) || !Array.isArray(s.rounds));
       if (badMember || badSession) throw new Error('백업 파일 내용이 손상됐어요. 기존 기록은 그대로 뒀어요');
+      return data;
+    },
+    // 여러 회원·모임을 한 번에 저장(하나라도 실패하면 모두 취소)
+    async putAll(members, sessions) {
+      const tx = db.transaction(['members', 'sessions'], 'readwrite');
+      members.forEach((m) => tx.objectStore('members').put(m));
+      sessions.forEach((x) => tx.objectStore('sessions').put(x));
+      await done(tx);
+    },
+    async importBackup(json) {
+      const data = store.readBackup(json);
       const tx = db.transaction(STORES, 'readwrite');
       try {
         STORES.forEach((n) => tx.objectStore(n).clear());

@@ -1,11 +1,11 @@
 // 오프라인 캐시. 앱을 고쳐서 올릴 때마다 CACHE 버전을 올린다.
-const CACHE = 'tenia-v16';
+const CACHE = 'tenia-v17';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'icons/logo.jpg', 'icons/croc.png',
   'js/store.js',
   'js/core/time.js', 'js/core/rng.js', 'js/core/score.js', 'js/core/stats.js', 'js/core/ranking.js',
-  'js/core/partners.js', 'js/core/schedule.js', 'js/core/session-ops.js', 'js/core/roster.js', 'js/core/fees.js', 'js/core/levels.js', 'js/core/import.js', 'js/ui/tab-fees.js', 'js/core/pin.js',
+  'js/core/partners.js', 'js/core/schedule.js', 'js/core/session-ops.js', 'js/core/roster.js', 'js/core/fees.js', 'js/core/levels.js', 'js/core/import.js', 'js/core/merge.js', 'js/ui/tab-fees.js', 'js/core/pin.js',
   'js/ui/app.js', 'js/ui/picker.js', 'js/ui/util.js', 'js/ui/tab-members.js', 'js/ui/tab-records.js',
   'js/ui/tab-bracket.js', 'js/ui/tab-partners.js', 'js/ui/characters.js', 'js/ui/share-image.js',
 ];

@@ -7,6 +7,7 @@ import { cumulativeStats } from '../core/stats.js';
 import { rankMembers, gradesFromRanking } from '../core/ranking.js';
 import { levelsFor } from './tab-bracket.js';
 import { todayISO } from '../core/time.js';
+import { mergeBackup } from '../core/merge.js';
 import { rowsToMembers, parseDelimited, readTableFile, mergeMembers } from '../core/import.js';
 
 export async function render(root, state, app) {
@@ -273,9 +274,14 @@ async function setManual(member, count, app) {
 
 // ── 설정 ──────────────────────────────────────────
 function renderSettings(root, state, app) {
-  const file = h('input', { type: 'file', accept: 'application/json,.json', style: { display: 'none' }, onchange: async () => {
-    const f = file.files[0]; if (!f) return;
-    if (!(await confirmDialog('백업을 불러오면 지금 태블릿의 회원·기록이 모두 백업 내용으로 바뀌어요. 계속할까요?', '불러오기'))) return;
+  // 파일 종류를 거르면 드라이브·카톡에서 받은 파일이 숨겨질 수 있어 모두 보여 준다
+  const mergeInput = h('input', { type: 'file', class: 'merge-input', style: { display: 'none' }, onchange: async () => {
+    const f = mergeInput.files[0]; mergeInput.value = ''; if (!f) return;
+    try { await mergeFile(await f.text(), state, app); } catch (e) { toast(e.message || '합치지 못했어요. 기존 기록은 그대로예요'); }
+  } });
+  const file = h('input', { type: 'file', style: { display: 'none' }, onchange: async () => {
+    const f = file.files[0]; file.value = ''; if (!f) return;
+    if (!(await confirmDialog('백업을 불러오면 지금 기기의 회원·기록이 모두 백업 내용으로 바뀌어요. 계속할까요?', '불러오기'))) return;
     try { await state.store.importBackup(await f.text()); await app.refresh(); toast('백업을 불러왔어요'); app.rerender(); }
     catch (e) { toast(e.message); }
   } });
@@ -284,8 +290,41 @@ function renderSettings(root, state, app) {
     h('div', { class: 'row' },
       h('button', { class: 'secondary', onclick: () => changePin(state, app) }, '암호 바꾸기'),
       h('button', { class: 'secondary', onclick: () => exportBackup(state) }, '백업 내보내기'),
+      h('button', { class: 'secondary', onclick: () => mergeInput.click() }, '합치기'), mergeInput,
       h('button', { class: 'secondary', onclick: () => file.click() }, '백업 불러오기'), file),
-    h('p', { class: 'muted' }, '기록은 이 태블릿에만 저장돼요. 한 달에 한 번쯤 백업 파일을 내보내 두세요.')));
+    h('p', { class: 'muted' }, '기록은 이 기기에만 저장돼요. 다른 기기와 맞추려면 "백업 내보내기"로 파일을 보내고, 받은 기기에서 "합치기"를 누르세요. 파일에 연락처가 들어 있으니 입력하는 분에게만 보내세요.'),
+    h('p', { class: 'muted' }, '"합치기"는 지금 기록에 더하고, "백업 불러오기"는 지금 기록을 지우고 바꿔요.')));
+}
+
+// 다른 기기에서 받은 백업을 지금 기록에 더한다. 물어볼 것을 다 묻고 마지막에 한 번에 저장한다
+async function mergeFile(json, state, app) {
+  const theirs = state.store.readBackup(json);
+  const mine = { members: await state.store.getMembers(), sessions: await state.store.getSessions() };
+  const names = new Map([...theirs.members, ...mine.members].map((m) => [m.id, m.name]));
+  const two = (name, sub) => [h('b', { class: 'opt-name' }, name), h('small', { class: 'opt-sub' }, sub)];
+  const lost = (x) => `점수 ${x.scores}개` + (x.lost ? ` · 다른 쪽 점수 ${x.lost}개는 빠져요` : '');
+  const ask = {
+    lineup: (x) => pickOption({ title: `${dateLabel(x.date)} 대진이 서로 달라요`, message: '어느 대진을 쓸까요? 같은 경기의 점수는 옮겨 와요.', columns: 2, options: [
+      { value: 'mine', label: two('이 기기 대진', lost(x.mine)) }, { value: 'theirs', label: two('받은 파일 대진', lost(x.theirs)) }] }),
+    score: (x) => {
+      const nameOf = (pid) => { const a = x.session.attendees.find((y) => y.pid === pid); return a && !a.memberId ? a.guestName : names.get(pid) || '?'; };
+      const team = (t) => t.filter(Boolean).map(nameOf).join('·');
+      return pickOption({ title: '점수가 서로 달라요', message: `${dateLabel(x.date)} ${x.time} ${x.court}코트\n${team(x.a)} : ${team(x.b)}`, columns: 2, options: [
+        { value: 'mine', label: two(`${x.mine.a} : ${x.mine.b}`, '이 기기') }, { value: 'theirs', label: two(`${x.theirs.a} : ${x.theirs.b}`, '받은 파일') }] });
+    },
+  };
+  const r = await mergeBackup(mine, theirs, ask);
+  if (!r) { toast('합치기를 그만뒀어요. 기존 기록은 그대로예요'); return; }
+  const n = r.summary;
+  const differ = n.membersDiffer.length ? `\n\n회원 정보가 서로 다른 ${n.membersDiffer.length}명(${n.membersDiffer.slice(0, 5).join(', ')}${n.membersDiffer.length > 5 ? ' …' : ''})은 이 기기 것을 그대로 둬요.` : '';
+  if (!r.members.length && !r.sessions.length) { toast('더할 내용이 없어요. 이 기기에 이미 모두 있어요'); return; }
+  const lines = [n.sessionsAdded && `새 모임 ${n.sessionsAdded}개`, n.sessionsChanged && `바뀌는 모임 ${n.sessionsChanged}개` + (n.scoresAdded ? ` (점수 ${n.scoresAdded}개 추가)` : ''),
+    n.membersAdded && `새 회원 ${n.membersAdded}명`, n.membersFilled && `내용을 채우는 회원 ${n.membersFilled}명`].filter(Boolean);
+  if (!(await confirmDialog(`받은 파일을 합칠까요?\n\n${lines.join('\n')}${differ}`, '합치기'))) return;
+  await state.store.putAll(r.members, r.sessions);
+  await app.refresh();
+  toast('합쳤어요');
+  app.rerender();
 }
 
 async function changePin(state, app) {
@@ -301,7 +340,10 @@ async function exportBackup(state) {
   const name = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}_테니아대진표_백업.json`;
   const blob = new Blob([json], { type: 'application/json' });
   const fileObj = new File([blob], name, { type: 'application/json' });
-  if (navigator.canShare?.({ files: [fileObj] })) { try { await navigator.share({ files: [fileObj], title: name }); return; } catch { /* 취소 */ } }
+  // 크롬은 .json 공유를 막는 기기가 많아, 안 되면 같은 내용을 .txt로 보낸다(불러오기·합치기는 내용으로 읽는다)
+  const txt = new File([json], name.replace(/\.json$/, '.txt'), { type: 'text/plain' });
+  const share = [fileObj, txt].find((f) => navigator.canShare?.({ files: [f] }));
+  if (share) { try { await navigator.share({ files: [share], title: share.name }); return; } catch (e) { if (e.name === 'AbortError') return; } }
   const a = h('a', { href: URL.createObjectURL(blob), download: name });
   document.body.append(a); a.click(); a.remove();
   toast('백업 파일을 저장했어요');
