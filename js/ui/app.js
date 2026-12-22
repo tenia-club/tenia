@@ -2,6 +2,9 @@
 import { openStore } from '../store.js';
 import { todayISO } from '../core/time.js';
 import { toast } from './picker.js';
+import { withSync } from '../sync.js';
+import { cloud } from '../cloud.js';
+import { uid } from './util.js';
 
 const TAB_MODULES = { 1: './tab-members.js', 2: './tab-records.js', 3: './tab-bracket.js', 4: './tab-partners.js', 5: './tab-fees.js' };
 
@@ -59,11 +62,45 @@ async function setupServiceWorker() {
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloaded) { reloaded = true; location.reload(); } });
 }
 
+// 로그인과 기기 맞추기를 잇고, 다른 기기에서 온 내용을 화면에 보인다
+async function setupSync(sync) {
+  let lastTouch = 0, timer = null;
+  addEventListener('pointerdown', () => { lastTouch = Date.now(); }, true);
+  // 글을 쓰거나 암호를 누르거나 막 화면을 만진 순간에는 기다렸다가 다시 그린다
+  const busy = () => {
+    const el = document.activeElement;
+    return Date.now() - lastTouch < 700 || (app.state.tab === 1 && !app.state.unlocked) || (el?.matches('input, textarea, select') && document.getElementById('view').contains(el));
+  };
+  const show = async () => {
+    clearTimeout(timer);
+    if (busy()) { timer = setTimeout(show, 500); return; }
+    await app.refresh();
+    app.keepScroll = true;
+    await app.rerender();
+  };
+  sync.subscribe((_, changed) => { if (changed) show(); });
+  cloud.subscribe(() => {
+    if (cloud.status === 'ok' && (sync.status === 'off' || sync.status === 'error')) sync.connect(cloud.remote);
+    if (cloud.status === 'out' || cloud.status === 'denied') sync.disconnect();
+  });
+  const retry = () => { if (sync.joined && navigator.onLine !== false && (cloud.status === 'offline' || (cloud.status === 'ok' && sync.status === 'error'))) cloud.retry(); };
+  addEventListener('online', retry);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) retry(); });
+  setInterval(retry, 60 * 1000);
+  await sync.load();
+  if (sync.joined) cloud.start();
+}
+
 async function start() {
-  app.state.store = await openStore();
+  const raw = await openStore();
+  let device = await raw.getSetting('sync:device');
+  if (!device) { device = uid('d'); await raw.setSetting('sync:device', device); }
+  app.state.store = withSync(raw, device);
+  await app.state.store.sync.load();
   await app.refresh();
   document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => app.showTab(Number(b.dataset.tab))));
   await app.showTab(3);
+  setupSync(app.state.store.sync).catch((e) => console.warn('sync', e));
   setupServiceWorker().catch((e) => console.warn('service worker', e));
 }
 start();

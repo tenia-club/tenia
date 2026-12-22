@@ -36,7 +36,7 @@ export async function openStore(dbName = 'tenia') {
     async exportBackup() {
       const tx = db.transaction('settings'); const os = tx.objectStore('settings');
       const [keys, values] = await Promise.all([req(os.getAllKeys()), req(os.getAll())]);
-      const settings = Object.fromEntries(keys.map((k, i) => [k, values[i]]));
+      const settings = Object.fromEntries(keys.map((k, i) => [k, values[i]]).filter(([k]) => !k.startsWith('sync:'))); // 맞추기 상태는 이 기기만의 것
       return JSON.stringify({ app: 'tenia', schemaVersion: SCHEMA_VERSION, exportedAt: new Date().toISOString(), members: await all('members'), sessions: await all('sessions'), settings });
     },
     // 백업 글자를 읽고 검사만 한다
@@ -65,11 +65,38 @@ export async function openStore(dbName = 'tenia') {
         STORES.forEach((n) => tx.objectStore(n).clear());
         data.members.forEach((m) => tx.objectStore('members').put(m));
         data.sessions.forEach((s) => tx.objectStore('sessions').put(s));
-        Object.entries(data.settings || {}).forEach(([k, v]) => tx.objectStore('settings').put(v, k));
+        Object.entries(data.settings || {}).filter(([k]) => !k.startsWith('sync:')).forEach(([k, v]) => tx.objectStore('settings').put(v, k));
       } catch (e) {
         try { tx.abort(); } catch {}
         throw new Error('백업을 불러오지 못했어요. 기존 기록은 그대로 뒀어요');
       }
+      await done(tx);
+    },
+    // 기기 맞추기(sync.js): base는 settings의 "sync:b:종류:번호"에 둔다
+    getBase: (kind, id) => store.getSetting(`sync:b:${kind}:${id}`),
+    async getBases(kind) {
+      const pre = `sync:b:${kind}:`, range = IDBKeyRange.bound(pre, pre + '\uffff');
+      const os = db.transaction('settings').objectStore('settings');
+      const [keys, values] = await Promise.all([req(os.getAllKeys(range)), req(os.getAll(range))]);
+      return new Map(keys.map((k, i) => [k.slice(pre.length), values[i]]));
+    },
+    async applySync({ members = [], sessions = [], base = [] }) {
+      const tx = db.transaction(STORES, 'readwrite');
+      members.forEach((m) => tx.objectStore('members').put(m));
+      sessions.forEach((x) => tx.objectStore('sessions').put(x));
+      base.forEach(([kind, id, p]) => tx.objectStore('settings').put(p, `sync:b:${kind}:${id}`));
+      await done(tx);
+    },
+    // 처음 맞출 때: 회원·모임을 통째로 바꾸고, 바꾸기 전 기록은 한 벌 남겨 둔다
+    async replaceForSync({ members, sessions }, base, before) {
+      const tx = db.transaction(STORES, 'readwrite');
+      const st = tx.objectStore('settings');
+      ['members', 'sessions'].forEach((n) => tx.objectStore(n).clear());
+      st.delete(IDBKeyRange.bound('sync:b:', 'sync:b:\uffff'));
+      members.forEach((m) => tx.objectStore('members').put(m));
+      sessions.forEach((x) => tx.objectStore('sessions').put(x));
+      base.forEach(([kind, id, p]) => st.put(p, `sync:b:${kind}:${id}`));
+      st.put(before, 'sync:before'); st.put(true, 'sync:on');
       await done(tx);
     },
     close: () => db.close(),

@@ -13,7 +13,33 @@ export async function loadFirebase() {
     signIn: () => { const p = new u.GoogleAuthProvider(); p.setCustomParameters({ prompt: 'select_account' }); return u.signInWithPopup(auth, p); },
     signOut: () => u.signOut(auth),
     // 저장된 사본이 아니라 서버에 직접 물어본다(인터넷이 없으면 오류가 난다)
+    remote: firestoreRemote(f, db),
     allowedEmails: async () => (await f.getDocsFromServer(f.collection(db, 'allowed'))).docs.map((d) => d.id),
+  };
+}
+
+// 맞추기(sync.js)가 쓰는 통로. 자료는 club/main 아래 members·sessions에, 조각은 문서의 v 안에 둔다
+export function firestoreRemote(f, db) {
+  const meta = f.doc(db, 'club', 'main');
+  const col = (kind) => f.collection(db, 'club', 'main', kind);
+  const read = (d) => ({ id: d.id, pieces: d.data().v || {}, pending: d.metadata.hasPendingWrites });
+  return {
+    // 서버에서 확인된 내용만 넘긴다(끊겨 있을 때의 임시 내용은 건너뜀)
+    listen: (kind, cb, fail) => f.onSnapshot(col(kind), { includeMetadataChanges: true }, (snap) => { if (!snap.metadata.fromCache) cb(snap.docs.map(read)); }, fail),
+    write: (kind, id, d) => f.setDoc(f.doc(col(kind), id), { v: Object.fromEntries(Object.entries(d).map(([k, v]) => [k, v === null ? f.deleteField() : v])) }, { merge: true }),
+    async readAll(device) {
+      const [m, members, sessions] = await Promise.all([f.getDocFromServer(meta), f.getDocsFromServer(col('members')), f.getDocsFromServer(col('sessions'))]);
+      const x = m.data();
+      return { members: members.docs.map(read), sessions: sessions.docs.map(read), ready: !!x?.ready, busy: !!x && !x.ready && x.by !== device };
+    },
+    // 두 기기가 동시에 "처음 올리기"를 하지 않게 먼저 온 한 대만 맡는다
+    claim: (device) => f.runTransaction(db, async (t) => {
+      const x = (await t.get(meta)).data();
+      if (x && (x.ready || x.by !== device)) return false;
+      t.set(meta, { by: device, ready: false });
+      return true;
+    }),
+    finish: (device) => f.setDoc(meta, { by: device, ready: true }),
   };
 }
 
@@ -31,6 +57,7 @@ export function createCloud(load = loadFirebase) {
       return starting;
     },
     // 누르는 즉시 창을 띄워야 브라우저가 막지 않으므로 start()가 끝난 뒤에만 부른다
+    get remote() { return sdk?.remote; },
     signIn: () => sdk.signIn(),
     signOut: () => sdk.signOut(),
     retry: () => (sdk ? check(user) : cloud.start()),

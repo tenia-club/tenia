@@ -283,14 +283,14 @@ function renderSettings(root, state, app) {
   } });
   const file = h('input', { type: 'file', style: { display: 'none' }, onchange: async () => {
     const f = file.files[0]; file.value = ''; if (!f) return;
-    if (!(await confirmDialog('백업을 불러오면 지금 기기의 회원·기록이 모두 백업 내용으로 바뀌어요. 계속할까요?', '불러오기'))) return;
+    if (!(await confirmDialog('백업을 불러오면 지금 기기의 회원·기록이 모두 백업 내용으로 바뀌어요.' + (state.store.sync.joined ? ' 자동 맞추기는 꺼지고, 다시 시작하면 인터넷 기록과 합쳐져요.' : '') + ' 계속할까요?', '불러오기'))) return;
     try { await state.store.importBackup(await f.text()); await app.refresh(); toast('백업을 불러왔어요'); app.rerender(); }
     catch (e) { toast(e.message); }
   } });
   const shareBox = h('div', {});
   const cloudBox = h('div', {});
   drawShareEmails(shareBox, state);
-  watchCloud(cloudBox, shareBox, state);
+  watchCloud(cloudBox, shareBox, state, app);
   root.append(h('div', { class: 'panel' },
     h('div', { class: 'panel-head' }, h('h2', {}, '설정')),
     h('div', { class: 'row' },
@@ -299,8 +299,24 @@ function renderSettings(root, state, app) {
       h('button', { class: 'secondary', onclick: () => mergeInput.click() }, '합치기'), mergeInput,
       h('button', { class: 'secondary', onclick: () => file.click() }, '백업 불러오기'), file),
     cloudBox, shareBox,
-    h('p', { class: 'muted' }, '기록은 이 기기에만 저장돼요. 다른 기기와 맞추려면 "백업 내보내기"로 파일을 보내고, 받은 기기에서 "합치기"를 누르세요. 파일에 연락처가 들어 있으니 입력하는 분에게만 보내세요.'),
+    h('p', { class: 'muted' }, '다른 기기와는 위의 "구글 로그인"으로 자동으로 맞춰요. 파일로 옮기려면 "백업 내보내기"로 보내고, 받은 기기에서 "합치기"를 누르세요. 파일에 연락처가 들어 있으니 입력하는 분에게만 보내세요.'),
     h('p', { class: 'muted' }, '"합치기"는 지금 기록에 더하고, "백업 불러오기"는 지금 기록을 지우고 바꿔요.')));
+}
+
+// 합칠 때 서로 다른 대진·점수 중 어느 것을 쓸지 묻는 창
+function mergeAsk(names, mineLabel, theirsLabel) {
+  const two = (name, sub) => [h('b', { class: 'opt-name' }, name), h('small', { class: 'opt-sub' }, sub)];
+  const lost = (x) => `점수 ${x.scores}개` + (x.lost ? ` · 다른 쪽 점수 ${x.lost}개는 빠져요` : '');
+  return {
+    lineup: (x) => pickOption({ title: `${dateLabel(x.date)} 대진이 서로 달라요`, message: '어느 대진을 쓸까요? 같은 경기의 점수는 옮겨 와요.', columns: 2, options: [
+      { value: 'mine', label: two(`${mineLabel} 대진`, lost(x.mine)) }, { value: 'theirs', label: two(`${theirsLabel} 대진`, lost(x.theirs)) }] }),
+    score: (x) => {
+      const nameOf = (pid) => { const a = x.session.attendees.find((y) => y.pid === pid); return a && !a.memberId ? a.guestName : names.get(pid) || '?'; };
+      const team = (t) => t.filter(Boolean).map(nameOf).join('·');
+      return pickOption({ title: '점수가 서로 달라요', message: `${dateLabel(x.date)} ${x.time} ${x.court}코트\n${team(x.a)} : ${team(x.b)}`, columns: 2, options: [
+        { value: 'mine', label: two(`${x.mine.a} : ${x.mine.b}`, mineLabel) }, { value: 'theirs', label: two(`${x.theirs.a} : ${x.theirs.b}`, theirsLabel) }] });
+    },
+  };
 }
 
 // 다른 기기에서 받은 백업을 지금 기록에 더한다. 물어볼 것을 다 묻고 마지막에 한 번에 저장한다
@@ -308,19 +324,7 @@ async function mergeFile(json, state, app) {
   const theirs = state.store.readBackup(json);
   const mine = { members: await state.store.getMembers(), sessions: await state.store.getSessions() };
   const names = new Map([...theirs.members, ...mine.members].map((m) => [m.id, m.name]));
-  const two = (name, sub) => [h('b', { class: 'opt-name' }, name), h('small', { class: 'opt-sub' }, sub)];
-  const lost = (x) => `점수 ${x.scores}개` + (x.lost ? ` · 다른 쪽 점수 ${x.lost}개는 빠져요` : '');
-  const ask = {
-    lineup: (x) => pickOption({ title: `${dateLabel(x.date)} 대진이 서로 달라요`, message: '어느 대진을 쓸까요? 같은 경기의 점수는 옮겨 와요.', columns: 2, options: [
-      { value: 'mine', label: two('이 기기 대진', lost(x.mine)) }, { value: 'theirs', label: two('받은 파일 대진', lost(x.theirs)) }] }),
-    score: (x) => {
-      const nameOf = (pid) => { const a = x.session.attendees.find((y) => y.pid === pid); return a && !a.memberId ? a.guestName : names.get(pid) || '?'; };
-      const team = (t) => t.filter(Boolean).map(nameOf).join('·');
-      return pickOption({ title: '점수가 서로 달라요', message: `${dateLabel(x.date)} ${x.time} ${x.court}코트\n${team(x.a)} : ${team(x.b)}`, columns: 2, options: [
-        { value: 'mine', label: two(`${x.mine.a} : ${x.mine.b}`, '이 기기') }, { value: 'theirs', label: two(`${x.theirs.a} : ${x.theirs.b}`, '받은 파일') }] });
-    },
-  };
-  const r = await mergeBackup(mine, theirs, ask);
+  const r = await mergeBackup(mine, theirs, mergeAsk(names, '이 기기', '받은 파일'));
   if (!r) { toast('합치기를 그만뒀어요. 기존 기록은 그대로예요'); return; }
   const n = r.summary;
   const differ = n.membersDiffer.length ? `\n\n회원 정보가 서로 다른 ${n.membersDiffer.length}명(${n.membersDiffer.slice(0, 5).join(', ')}${n.membersDiffer.length > 5 ? ' …' : ''})은 이 기기 것을 그대로 둬요.` : '';
@@ -366,31 +370,59 @@ async function exportBackup(state) {
 
 // 구글 로그인 칸. 화면이 바뀌어 칸이 사라지면 지켜보기를 멈춘다
 let stopCloudWatch = null;
-function watchCloud(box, shareBox, state) {
+function watchCloud(box, shareBox, state, app) {
   stopCloudWatch?.();
-  drawCloud(box);
-  stopCloudWatch = cloud.subscribe(async () => {
-    drawCloud(box);
+  const draw = () => drawCloud(box, state, app);
+  draw();
+  const stopSync = state.store.sync.subscribe(draw);
+  const stopLogin = cloud.subscribe(async () => {
+    draw();
     if (cloud.status === 'ok') await state.store.setSetting('allowedEmails', cloud.allowed);
     else if (cloud.status === 'out' || cloud.status === 'denied') await state.store.setSetting('allowedEmails', []);
     else return;
     await drawShareEmails(shareBox, state);
   });
+  stopCloudWatch = () => { stopSync(); stopLogin(); };
   cloud.start();
 }
 
-function drawCloud(box) {
+function drawCloud(box, state, app) {
+  const { sync } = state.store;
+  const waiting = sync.pending();
+  const syncText = { off: '준비하고 있어요…', waiting: '연결하고 있어요…', on: waiting ? `고친 것 ${waiting}개를 올리고 있어요…` : '다른 기기와 자동으로 맞추고 있어요', error: '지금은 맞추지 못했어요. 고친 것은 이 기기에 있고, 잠시 뒤 다시 해 볼게요' }[sync.status];
   const btn = (text, onclick, cls = 'secondary') => h('button', { class: cls, onclick }, text);
   const out = () => cloud.signOut().catch(() => toast('로그아웃하지 못했어요. 다시 해 주세요'));
   const [text, ...buttons] = {
     idle: ['준비하고 있어요…'], loading: ['준비하고 있어요…'],
     out: ['함께 쓰는 분은 구글 계정으로 로그인해 주세요.', btn('구글로 로그인', googleLogin, 'primary')],
     checking: [`${cloud.email} 확인하고 있어요…`],
-    ok: [`${cloud.email} 로그인됨 (대진·점수 자동 맞추기는 아직 준비 중이에요)`, btn('로그아웃', out)],
+    ok: sync.joined ? [`${cloud.email} · ${syncText}`, btn('로그아웃', out)]
+      : [`${cloud.email} 로그인됨. 아직 다른 기기와 맞추지 않아요.`, btn('자동 맞추기 시작', () => startSync(state), 'primary'), btn('로그아웃', out)],
     denied: [`${cloud.email} 계정은 아직 허락되지 않았어요. 관리하는 분께 이 주소를 알려 주세요.`, btn('다시 확인', () => cloud.retry()), btn('다른 계정으로', out)],
-    offline: ['인터넷에 연결되지 않았어요. 앱은 그대로 쓸 수 있어요.', btn('다시 시도', () => cloud.retry())],
+    offline: ['인터넷에 연결되지 않았어요. 앱은 그대로 쓸 수 있고, 맞추던 기기는 연결되면 저절로 올라가요.', btn('다시 시도', () => cloud.retry())],
   }[cloud.status];
   box.replaceChildren(h('div', { class: 'row share-row' }, h('b', {}, '구글 로그인'), h('span', { class: 'cloud-text' }, text), buttons));
+}
+
+// 이 기기에서 자동 맞추기를 처음 시작한다
+let startingSync = false;
+async function startSync(state) {
+  if (startingSync) return;
+  startingSync = true;
+  try {
+    toast('인터넷 기록을 확인하고 있어요');
+    const r = await state.store.sync.join(cloud.remote, (members) => mergeAsk(new Map([...state.members, ...members].map((m) => [m.id, m.name])), '인터넷', '이 기기'), (x) => {
+      const keep = '\n\n시작하면 회원 이름·연락처·출생연도와 대진·점수·게임비가 인터넷에 저장되고, 허락된 분들만 볼 수 있어요.';
+      if (x.first) return confirmDialog(`인터넷에 아직 기록이 없어요. 이 기기의 기록을 올릴까요?\n\n회원 ${x.members}명, 모임 ${x.sessions}개${keep}`, '올리기');
+      const differ = x.summary.membersDiffer.length ? `\n\n회원 정보가 다른 ${x.summary.membersDiffer.length}명은 인터넷 것을 써요.` : '';
+      return confirmDialog(`인터넷 기록(회원 ${x.cloudMembers}명, 모임 ${x.cloudSessions}개)을 이 기기로 가져올까요?\n\n이 기기에만 있는 기록은 더해져요: 새 회원 ${x.summary.membersAdded}명, 새 모임 ${x.summary.sessionsAdded}개, 점수 ${x.summary.scoresAdded}개${differ}${keep}`, '맞추기 시작');
+    });
+    if (r?.busy) toast('다른 기기가 처음 올리고 있어요. 그 기기에서 끝난 뒤 다시 눌러 주세요', 5000);
+    else toast(r ? '이제 자동으로 맞춰요' : '그만뒀어요. 기록은 그대로예요');
+  } catch (e) {
+    console.warn('join', e);
+    toast(`시작하지 못했어요. 이 기기 기록은 그대로예요. 인터넷을 확인해 주세요 (${e.code || e.message})`, 6000);
+  } finally { startingSync = false; }
 }
 
 async function googleLogin() {
