@@ -4,7 +4,7 @@
 <body><h1 id="summary">실행 중…</h1><ul id="results"></ul>
 <script type="module">
 import { run } from './harness.js';
-const files = ['time','stats','ranking','partners','schedule','schedule2','store','fixes','roster','extras','modes','fees','levels','import','merge','emails','cloud','sync'];
+const files = ['time','stats','ranking','partners','schedule','schedule2','store','fixes','roster','extras','modes','fees','levels','import','merge','cloud','sync'];
 try {
   for (const f of files) await import(`./${f}.test.js`);
 } catch (e) {

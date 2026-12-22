@@ -36,7 +36,7 @@ export async function openStore(dbName = 'tenia') {
     async exportBackup() {
       const tx = db.transaction('settings'); const os = tx.objectStore('settings');
       const [keys, values] = await Promise.all([req(os.getAllKeys()), req(os.getAll())]);
-      const settings = Object.fromEntries(keys.map((k, i) => [k, values[i]]).filter(([k]) => !k.startsWith('sync:'))); // 맞추기 상태는 이 기기만의 것
+      const settings = Object.fromEntries(keys.map((k, i) => [k, values[i]]).filter(([k]) => !k.startsWith('sync:') && !['allowedEmails', 'shareEmails', 'shareEmail'].includes(k))); // 맞추기 상태와 이메일 주소는 넣지 않는다
       return JSON.stringify({ app: 'tenia', schemaVersion: SCHEMA_VERSION, exportedAt: new Date().toISOString(), members: await all('members'), sessions: await all('sessions'), settings });
     },
     // 백업 글자를 읽고 검사만 한다
