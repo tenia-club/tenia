@@ -1,11 +1,11 @@
 // 오프라인 캐시. 앱을 고쳐서 올릴 때마다 CACHE 버전을 올린다.
-const CACHE = 'tenia-v20';
+const CACHE = 'tenia-v21';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png', 'icons/logo.jpg', 'icons/croc.png',
-  'js/store.js',
+  'js/store.js', 'js/cloud.js', 'js/firebase-config.js',
   'js/core/time.js', 'js/core/rng.js', 'js/core/score.js', 'js/core/stats.js', 'js/core/ranking.js',
-  'js/core/partners.js', 'js/core/schedule.js', 'js/core/session-ops.js', 'js/core/roster.js', 'js/core/fees.js', 'js/core/levels.js', 'js/core/import.js', 'js/core/merge.js', 'js/ui/tab-fees.js', 'js/core/pin.js',
+  'js/core/partners.js', 'js/core/schedule.js', 'js/core/session-ops.js', 'js/core/roster.js', 'js/core/fees.js', 'js/core/levels.js', 'js/core/import.js', 'js/core/merge.js', 'js/core/emails.js', 'js/ui/tab-fees.js', 'js/core/pin.js',
   'js/ui/app.js', 'js/ui/picker.js', 'js/ui/util.js', 'js/ui/tab-members.js', 'js/ui/tab-records.js',
   'js/ui/tab-bracket.js', 'js/ui/tab-partners.js', 'js/ui/characters.js', 'js/ui/share-image.js',
 ];
@@ -26,7 +26,8 @@ self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
   const url = new URL(e.request.url);
   // 귀여운 글꼴(Google Fonts)은 한 번 받으면 저장해 두고 인터넷이 없어도 쓴다
-  if (url.host === 'fonts.googleapis.com' || url.host === 'fonts.gstatic.com') {
+  // Firebase 프로그램 파일(주소에 버전이 들어 있어 내용이 안 바뀜)도 같다
+  if (url.host === 'fonts.googleapis.com' || url.host === 'fonts.gstatic.com' || (url.host === 'www.gstatic.com' && url.pathname.startsWith('/firebasejs/'))) {
     e.respondWith(caches.open(CACHE).then((c) => c.match(e.request).then((hit) => hit || fetch(e.request).then((res) => { if (res.ok || res.type === 'opaque') c.put(e.request, res.clone()); return res; }).catch(() => hit))));
     return;
   }

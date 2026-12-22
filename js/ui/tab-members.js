@@ -8,6 +8,8 @@ import { rankMembers, gradesFromRanking } from '../core/ranking.js';
 import { levelsFor } from './tab-bracket.js';
 import { todayISO } from '../core/time.js';
 import { mergeBackup } from '../core/merge.js';
+import { cloud } from '../cloud.js';
+import { isEmail, emailList, addEmail, mailtoUrl } from '../core/emails.js';
 import { rowsToMembers, parseDelimited, readTableFile, mergeMembers } from '../core/import.js';
 
 export async function render(root, state, app) {
@@ -285,9 +287,10 @@ function renderSettings(root, state, app) {
     try { await state.store.importBackup(await f.text()); await app.refresh(); toast('백업을 불러왔어요'); app.rerender(); }
     catch (e) { toast(e.message); }
   } });
-  const email = h('input', { type: 'email', class: 'share-email', placeholder: '받는 사람 이메일', 'aria-label': '공유 이메일', autocomplete: 'off',
-    onchange: () => state.store.setSetting('shareEmail', email.value.trim()) });
-  state.store.getSetting('shareEmail').then((v) => { if (v && !email.value) email.value = v; });
+  const shareBox = h('div', {});
+  const cloudBox = h('div', {});
+  drawShareEmails(shareBox, state);
+  watchCloud(cloudBox, shareBox, state);
   root.append(h('div', { class: 'panel' },
     h('div', { class: 'panel-head' }, h('h2', {}, '설정')),
     h('div', { class: 'row' },
@@ -295,9 +298,7 @@ function renderSettings(root, state, app) {
       h('button', { class: 'secondary', onclick: () => exportBackup(state) }, '백업 내보내기'),
       h('button', { class: 'secondary', onclick: () => mergeInput.click() }, '합치기'), mergeInput,
       h('button', { class: 'secondary', onclick: () => file.click() }, '백업 불러오기'), file),
-    h('div', { class: 'row share-row' }, h('b', {}, '공유 이메일'), email,
-      h('button', { class: 'secondary', onclick: () => mailBackup(email.value.trim(), state) }, '메일로 보내기')),
-    h('p', { class: 'muted' }, '"메일로 보내기"는 백업 파일을 저장하고, 받는 사람이 채워진 메일 창을 열어요. 파일은 메일 창에서 직접 첨부해 주세요.'),
+    cloudBox, shareBox,
     h('p', { class: 'muted' }, '기록은 이 기기에만 저장돼요. 다른 기기와 맞추려면 "백업 내보내기"로 파일을 보내고, 받은 기기에서 "합치기"를 누르세요. 파일에 연락처가 들어 있으니 입력하는 분에게만 보내세요.'),
     h('p', { class: 'muted' }, '"합치기"는 지금 기록에 더하고, "백업 불러오기"는 지금 기록을 지우고 바꿔요.')));
 }
@@ -363,13 +364,87 @@ async function exportBackup(state) {
   toast('백업 파일을 저장했어요');
 }
 
+// 구글 로그인 칸. 화면이 바뀌어 칸이 사라지면 지켜보기를 멈춘다
+let stopCloudWatch = null;
+function watchCloud(box, shareBox, state) {
+  stopCloudWatch?.();
+  drawCloud(box);
+  stopCloudWatch = cloud.subscribe(async () => {
+    drawCloud(box);
+    if (cloud.status === 'ok') await state.store.setSetting('allowedEmails', cloud.allowed);
+    else if (cloud.status === 'out' || cloud.status === 'denied') await state.store.setSetting('allowedEmails', []);
+    else return;
+    await drawShareEmails(shareBox, state);
+  });
+  cloud.start();
+}
+
+function drawCloud(box) {
+  const btn = (text, onclick, cls = 'secondary') => h('button', { class: cls, onclick }, text);
+  const out = () => cloud.signOut().catch(() => toast('로그아웃하지 못했어요. 다시 해 주세요'));
+  const [text, ...buttons] = {
+    idle: ['준비하고 있어요…'], loading: ['준비하고 있어요…'],
+    out: ['함께 쓰는 분은 구글 계정으로 로그인해 주세요.', btn('구글로 로그인', googleLogin, 'primary')],
+    checking: [`${cloud.email} 확인하고 있어요…`],
+    ok: [`${cloud.email} 로그인됨 (대진·점수 자동 맞추기는 아직 준비 중이에요)`, btn('로그아웃', out)],
+    denied: [`${cloud.email} 계정은 아직 허락되지 않았어요. 관리하는 분께 이 주소를 알려 주세요.`, btn('다시 확인', () => cloud.retry()), btn('다른 계정으로', out)],
+    offline: ['인터넷에 연결되지 않았어요. 앱은 그대로 쓸 수 있어요.', btn('다시 시도', () => cloud.retry())],
+  }[cloud.status];
+  box.replaceChildren(h('div', { class: 'row share-row' }, h('b', {}, '구글 로그인'), h('span', { class: 'cloud-text' }, text), buttons));
+}
+
+async function googleLogin() {
+  try { await cloud.signIn(); }
+  catch (e) {
+    if (e.code === 'auth/popup-closed-by-user' || e.code === 'auth/cancelled-popup-request') return;
+    console.warn('login', e);
+    toast(e.code === 'auth/popup-blocked' ? '로그인 창이 막혔어요. 크롬에서 이 앱의 팝업을 허용해 주세요' : `로그인하지 못했어요. 카톡 안이면 크롬에서 열어 주세요 (${e.code || e.message})`, 6000);
+  }
+}
+
+// 공유 이메일 목록: 눌러서 받을 사람을 고르고(여러 명 가능) 한 번에 보낸다
+async function drawShareEmails(box, state) {
+  const saved = emailList(await state.store.getSetting('shareEmails'), await state.store.getSetting('shareEmail'));
+  const allowed = (await state.store.getSetting('allowedEmails')) || [];
+  const list = saved.reduce(addEmail, allowed); // 앱을 함께 쓰는 계정이 먼저, 직접 적은 주소가 뒤
+  const picked = new Set((state.mailTo || (list.length === 1 ? list : [])).filter((x) => list.includes(x)));
+  state.mailTo = [...picked];
+  const save = async (next) => { await state.store.setSetting('shareEmails', next); await drawShareEmails(box, state); };
+  const add = async () => {
+    const v = input.value.trim();
+    if (!isEmail(v)) { toast('이메일 주소를 확인해 주세요 (예: name@example.com)'); return; }
+    if (addEmail(list, v) === list) { toast('이미 목록에 있어요'); return; }
+    state.mailTo = [...picked, v];
+    await save([...saved, v]);
+  };
+  const input = h('input', { type: 'email', class: 'share-email', placeholder: '새 이메일 주소', 'aria-label': '새 공유 이메일', autocomplete: 'off',
+    onkeydown: (e) => { if (e.key === 'Enter') add(); } });
+  const sendBtn = h('button', { class: 'primary', onclick: () => mailBackup(list.filter((x) => picked.has(x)), state) });
+  const label = () => { sendBtn.textContent = picked.size ? `선택한 ${picked.size}명에게 보내기` : '받을 사람을 골라 주세요'; sendBtn.disabled = !picked.size; };
+  const items = list.map((x) => {
+    const chip = h('button', { class: 'chip' + (picked.has(x) ? ' on' : ''), 'aria-pressed': String(picked.has(x)), onclick: () => {
+      if (!picked.delete(x)) picked.add(x);
+      state.mailTo = [...picked];
+      chip.classList.toggle('on', picked.has(x)); chip.setAttribute('aria-pressed', String(picked.has(x)));
+      label();
+    } }, x);
+    if (allowed.includes(x)) return h('span', { class: 'share-item' }, chip); // 허락 명단은 Firebase에서만 뺀다
+    return h('span', { class: 'share-item' }, chip, h('button', { class: 'share-del', 'aria-label': `${x} 목록에서 빼기`, onclick: async () => {
+      if (await confirmDialog(`${x}\n\n공유 이메일 목록에서 뺄까요?`, '빼기')) await save(saved.filter((y) => y !== x));
+    } }, '×'));
+  });
+  label();
+  box.replaceChildren(
+    h('div', { class: 'row share-row' }, h('b', {}, '공유 이메일'), items.length ? items : h('span', { class: 'muted' }, '아직 없어요. 아래에서 추가해 주세요.')),
+    h('div', { class: 'row share-row' }, input, h('button', { class: 'secondary', onclick: add }, '추가'), list.length ? sendBtn : null),
+    h('p', { class: 'muted' }, '받을 사람을 누르고 보내기를 누르면, 백업 파일을 저장하고 메일 창을 열어요. 파일은 메일 창에서 직접 첨부해 주세요.'));
+}
+
 // 웹 앱은 메일에 파일을 대신 붙일 수 없어, 파일을 저장한 뒤 받는 사람만 채운 메일 창을 연다
-async function mailBackup(email, state) {
-  if (!/^[^\s@,?&]+@[^\s@,?&]+\.[^\s@,?&]+$/.test(email)) { toast('이메일 주소를 확인해 주세요 (예: name@example.com)'); return; }
-  await state.store.setSetting('shareEmail', email);
+async function mailBackup(emails, state) {
+  if (!emails.length) return;
   const f = await backupFile(state);
   saveFile(f);
-  if (!(await confirmDialog(`백업 파일을 저장했어요.\n\n메일 창이 열리면 "다운로드" 폴더에서 아래 파일을 첨부해 주세요.\n${f.name}\n\n받는 사람: ${email}`, '메일 열기'))) return;
-  const body = `첨부한 백업 파일을 저장한 뒤, 테니아대진표 앱의 "회원·순위" 탭 맨 아래 설정에서 "합치기"를 눌러 골라 주세요.`;
-  location.href = `mailto:${encodeURIComponent(email).replace('%40', '@')}?subject=${encodeURIComponent('테니아대진표 백업')}&body=${encodeURIComponent(body)}`;
+  if (!(await confirmDialog(`백업 파일을 저장했어요.\n\n메일 창이 열리면 "다운로드" 폴더에서 아래 파일을 첨부해 주세요.\n${f.name}\n\n받는 사람: ${emails.join(', ')}`, '메일 열기'))) return;
+  location.href = mailtoUrl(emails, '테니아대진표 백업', `첨부한 백업 파일을 저장한 뒤, 테니아대진표 앱의 "회원·순위" 탭 맨 아래 설정에서 "합치기"를 눌러 골라 주세요.`);
 }
