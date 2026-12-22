@@ -620,3 +620,13 @@ body { letter-spacing: 0; }
 .td-team.win i { background: var(--mint); }
 .td-team.lose { background: #ffeef2; color: var(--bad); border: 2px solid #f5bccb; }
 .td-team.lose i { background: #f0899f; }
+
+/* 핸드폰: 메뉴 한 줄씩, 참가자 두 칸씩, 넓은 표는 옆으로 밀어 보기 */
+@media (max-width: 600px) {
+  .topbar { gap: 4px; padding: 6px 8px; }
+  .tabs { flex: 1 0 100%; gap: 2px; }
+  .tabs button { flex: 1 1 auto; padding: 8px 4px; font-size: 15px; min-height: 44px; white-space: nowrap; letter-spacing: -.02em; }
+  .field > label { white-space: nowrap; flex: none; }
+  .attendee-grid, .team-col .attendee-grid { grid-template-columns: 1fr 1fr; }
+  table.list { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+}
