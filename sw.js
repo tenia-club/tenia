@@ -1,5 +1,5 @@
 // 오프라인 캐시. 앱을 고쳐서 올릴 때마다 CACHE 버전을 올린다.
-const CACHE = 'tenia-v22';
+const CACHE = 'tenia-v23';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png', 'icons/logo.jpg', 'icons/croc.png',

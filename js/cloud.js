@@ -61,6 +61,12 @@ export function createCloud(load = loadFirebase) {
     signIn: () => sdk.signIn(),
     signOut: () => sdk.signOut(),
     retry: () => (sdk ? check(user) : cloud.start()),
+    // 허락 명단만 다시 받는다. 로그인 상태는 건드리지 않고, 실패하면 알던 명단을 그대로 둔다
+    async refreshAllowed() {
+      if (cloud.status !== 'ok') return;
+      const mine = turn;
+      try { const allowed = await sdk.allowedEmails(); if (mine === turn && cloud.status === 'ok') set({ allowed }); } catch (e) { console.warn('allowed', e); }
+    },
   };
   let user = null;
   function set(next) { Object.assign(cloud, next); listeners.forEach((fn) => fn(cloud)); }

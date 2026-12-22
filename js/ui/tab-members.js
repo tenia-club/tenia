@@ -375,15 +375,17 @@ function watchCloud(box, shareBox, state, app) {
   const draw = () => drawCloud(box, state, app);
   draw();
   const stopSync = state.store.sync.subscribe(draw);
-  const stopLogin = cloud.subscribe(async () => {
+  const onLogin = async () => {
     draw();
     if (cloud.status === 'ok') await state.store.setSetting('allowedEmails', cloud.allowed);
     else if (cloud.status === 'out' || cloud.status === 'denied') await state.store.setSetting('allowedEmails', []);
     else return;
     await drawShareEmails(shareBox, state);
-  });
+  };
+  const stopLogin = cloud.subscribe(onLogin);
   stopCloudWatch = () => { stopSync(); stopLogin(); };
-  cloud.start();
+  // 이미 로그인이 끝난 뒤 이 화면을 열면 알림이 오지 않으므로 직접 새로 받는다
+  if (cloud.status === 'ok') cloud.refreshAllowed(); else cloud.start();
 }
 
 function drawCloud(box, state, app) {
