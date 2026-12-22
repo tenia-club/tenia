@@ -122,3 +122,6 @@ export function personFeeMessage(title, r, name) {
   if (r.fromPrepay) lines.push(`- 선납 잔액 ${won(r.balance || 0)} (선납 − 게임비)`, r.balance < 0 ? `→ 낼 돈 ${won(-r.balance)}` : '→ 낼 돈 없음');
   return lines.join('\n');
 }
+
+// 게임비 탭에 나오는 모임: 점수·지각비·불참 중 하나라도 있는 모임
+export const hasFees = (s) => !!(s.attendees?.length && (s.rounds.some((r) => r.matches.some((m) => m.score)) || Object.keys(s.lateFees || {}).length || s.attendees.some((a) => a.absent)));

@@ -1,6 +1,6 @@
 // 탭 2 · 주별 기록 (주별 · 누적)
 import { h, pct, dateLabel, rangeFor, rangeButtons } from './util.js';
-import { weeklyStats, cumulativeStats, inRange } from '../core/stats.js';
+import { weeklyStats, cumulativeStats, inRange, rankStats } from '../core/stats.js';
 
 export function render(root, state, app) {
   state.recView = state.recView || 'week';
@@ -46,21 +46,14 @@ export function render(root, state, app) {
 }
 
 const signed = (n) => (n > 0 ? '+' + n : String(n));
-// 승률과 경기 수가 같으면 같은 순위
-function rankNo(rows, i) {
-  let k = i;
-  while (k > 0 && rows[k - 1].winRate === rows[i].winRate && rows[k - 1].games === rows[i].games) k--;
-  return `${k + 1}위`;
-}
-
 function statTable(rows, byId, title, onPick) {
-  const sorted = [...rows].sort((a, b) => b.winRate - a.winRate || b.games - a.games || (byId.get(a.memberId)?.name || '').localeCompare(byId.get(b.memberId)?.name || '', 'ko'));
+  const ranked = rankStats(rows, (id) => byId.get(id)?.name || '');
   return h('div', { class: 'panel' },
     h('div', { class: 'panel-head' }, h('h2', {}, title), onPick ? h('span', { class: 'muted' }, '이름을 누르면 주별 기록이 나와요') : null),
     h('table', { class: 'list' },
       h('thead', {}, h('tr', {}, ['순위', '이름', '경기', '승', '패', '승률', '득실'].map((t, i) => h('th', { class: i > 1 ? 'num' : '' }, t)))),
-      h('tbody', {}, sorted.map((r, i) => h('tr', { class: onPick ? 'click' : '', onclick: onPick ? () => onPick(r.memberId) : null },
-        h('td', { class: 'muted' }, rankNo(sorted, i)),
+      h('tbody', {}, ranked.map((r) => h('tr', { class: onPick ? 'click' : '', onclick: onPick ? () => onPick(r.memberId) : null },
+        h('td', { class: 'muted' }, `${r.rank}위`),
         h('td', {}, h('b', {}, byId.get(r.memberId)?.name ?? '(탈퇴)')),
         h('td', { class: 'num' }, r.games), h('td', { class: 'num' }, r.wins), h('td', { class: 'num' }, r.losses),
         h('td', { class: 'num' }, pct(r.winRate)), h('td', { class: 'num' }, signed(r.gamesFor - r.gamesAgainst)))))));

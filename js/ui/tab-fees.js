@@ -3,7 +3,7 @@ import { h, dateLabel } from './util.js';
 import { toast, pickOption, promptText, confirmDialog } from './picker.js';
 import { makeNameOf } from './util.js';
 import { todayISO } from '../core/time.js';
-import { FEES, feeTotals, feeMessage, personFeeMessage, prepayBalances } from '../core/fees.js';
+import { FEES, feeTotals, feeMessage, personFeeMessage, prepayBalances, hasFees } from '../core/fees.js';
 
 const won = (n) => (n ? n.toLocaleString('ko-KR') + '원' : '-');
 const KINDS = [['day', '일별'], ['month', '월별'], ['year', '연도별']];
@@ -12,7 +12,7 @@ const periodLabel = (p, kind) => (kind === 'day' ? dateLabel(p) : kind === 'mont
 export function render(root, state, app) {
   state.feeKind = state.feeKind || 'day';
   const kind = state.feeKind;
-  const sessions = state.sessions.filter((s) => s.attendees?.length && (s.rounds.some((r) => r.matches.some((m) => m.score)) || Object.keys(s.lateFees || {}).length || s.attendees.some((a) => a.absent)));
+  const sessions = state.sessions.filter(hasFees);
   const byId = new Map(state.members.map((m) => [m.id, m]));
 
   root.append(h('div', { class: 'row', style: { marginBottom: '16px' } },

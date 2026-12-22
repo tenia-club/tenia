@@ -5,7 +5,7 @@ import { roundTimes, availableRounds, nextSaturday, currentRoundIndex, todayISO 
 import { generateSchedule, regenerate, checkRound, splitTeams, teamScore } from '../core/schedule.js';
 import { validateScore } from '../core/score.js';
 import { cumulativeStats } from '../core/stats.js';
-import { rankMembers, gradesFromRanking } from '../core/ranking.js';
+import { rankMembers, gradesFromRanking, basisFor } from '../core/ranking.js';
 import { guestRoster, memberStatus, isFemale } from '../core/roster.js';
 import { dayRecord, autoMoves, finalMoves, memberLevels } from '../core/levels.js';
 import { DEFAULT_CELLS, newSession, pickCurrentSession, applySlotPick, remapRounds, setAttendeeTime, applyExclusions, carryExclusions, toggleExclusion, orientTeams } from '../core/session-ops.js';
@@ -18,9 +18,10 @@ const hasScore = (r) => r.matches.some((m) => m.score);
 const isKept = (r) => r.locked || hasScore(r) || r.matches.some((m) => m.started);
 
 // 등급과 순위는 이 모임 이전 기록으로 정한다(그날 대진 안에서는 바뀌지 않음)
+// 일반·청백전은 수기순위 먼저, 레벨전은 경기 기록만 본다
 function gradeContext(session, state) {
   const before = state.sessions.filter((x) => x.date < session.date && x.id !== session.id);
-  const ranked = rankMembers(state.members, cumulativeStats(before, {}));
+  const ranked = rankMembers(state.members, cumulativeStats(before, {}), basisFor(session.mode));
   return { grades: gradesFromRanking(ranked, state.members), order: ranked.map((r) => r.memberId) };
 }
 
@@ -28,7 +29,7 @@ function gradeContext(session, state) {
 // 그 뒤로는 앞선 레벨별 모임의 승급·강등을 차례로 반영
 export function levelsFor(session, state) {
   const first = [...state.sessions.filter((x) => x.mode === 'level').map((x) => x.date), session.date].sort()[0];
-  const fallback = gradeContext({ id: null, date: first }, state).grades;
+  const fallback = gradeContext({ id: null, date: first, mode: 'level' }, state).grades;
   return memberLevels(state.members, state.sessions.filter((x) => x.id !== session.id), session.date, fallback);
 }
 
@@ -131,7 +132,7 @@ const SIDE_LABEL = { blue: '청', white: '백' };
 
 async function changeMode(s, mode, state, app, changeStructure) {
   if (mode === 'team') assignMissingSides(s, state);
-  await changeStructure({ mode });
+  await changeStructure({ mode, grades: {} }); // 방식마다 등급 기준이 달라 새로 정한다
 }
 
 // 팀이 없는 참가자는 인원이 적은 팀으로

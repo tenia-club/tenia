@@ -1,13 +1,13 @@
 // 오프라인 캐시. 앱을 고쳐서 올릴 때마다 CACHE 버전을 올린다.
-const CACHE = 'tenia-v25';
+const CACHE = 'tenia-v26';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png', 'icons/logo.jpg', 'icons/croc.png',
   'js/store.js', 'js/cloud.js', 'js/sync.js', 'js/firebase-config.js',
   'js/core/time.js', 'js/core/rng.js', 'js/core/score.js', 'js/core/stats.js', 'js/core/ranking.js',
-  'js/core/partners.js', 'js/core/schedule.js', 'js/core/session-ops.js', 'js/core/roster.js', 'js/core/fees.js', 'js/core/levels.js', 'js/core/import.js', 'js/core/merge.js', 'js/core/pieces.js', 'js/ui/tab-fees.js', 'js/core/pin.js',
+  'js/core/partners.js', 'js/core/schedule.js', 'js/core/session-ops.js', 'js/core/roster.js', 'js/core/fees.js', 'js/core/export.js', 'js/core/xlsx.js', 'js/core/levels.js', 'js/core/import.js', 'js/core/merge.js', 'js/core/pieces.js', 'js/ui/tab-fees.js', 'js/core/pin.js',
   'js/ui/app.js', 'js/ui/picker.js', 'js/ui/util.js', 'js/ui/tab-members.js', 'js/ui/tab-records.js',
-  'js/ui/tab-bracket.js', 'js/ui/tab-partners.js', 'js/ui/characters.js', 'js/ui/share-image.js',
+  'js/ui/tab-bracket.js', 'js/ui/tab-partners.js', 'js/ui/characters.js', 'js/ui/share-image.js', 'js/ui/export.js',
 ];
 
 self.addEventListener('install', (e) => {

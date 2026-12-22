@@ -117,10 +117,10 @@ function renderList(root, state, app) {
     h('table', { class: 'list' },
       h('thead', {}, h('tr', {}, h('th', {}, '이름'), h('th', {}, '출생연도'), h('th', {}, '연락처'), h('th', {}, '레벨'), h('th', {}, '상태'), h('th', {}, ''))),
       h('tbody', {}, members.map((m) => { const st = memberStatus(m); return h('tr', { class: st === 'left' ? 'dim' : '' },
-        h('td', {}, h('b', {}, m.name)),
+        h('td', { class: st === 'paused' ? 'name-paused' : null }, h('b', {}, m.name)),
         h('td', {}, h('button', { class: 'chip' + (m.birthYear ? '' : ' on'), onclick: () => editBirth(m, app) }, m.birthYear ? String(m.birthYear) : '입력')),
         h('td', {}, contactCell(m)),
-        h('td', {}, h('span', { class: 'tag group' }, `${levels[m.id] || 'B'}조`), m.levelBase ? h('small', { class: 'muted' }, ' 직접') : null),
+        h('td', {}, h('span', { class: 'tag group' }, levels[m.id] || 'B'), m.levelBase ? h('small', { class: 'muted' }, ' 직접') : null),
         h('td', {}, h('span', { class: 'tag status-' + st }, STATUS_LABEL[st])),
         h('td', { class: 'num' }, h('button', { class: 'chip', onclick: () => editMember(m, state, app) }, '수정'))); })))),
   h('div', { class: 'panel' },
@@ -252,19 +252,18 @@ async function editBirth(m, app) {
 
 // ── 순위 ──────────────────────────────────────────
 function renderRank(root, state, app) {
-  const ranked = rankMembers(state.members, cumulativeStats(state.sessions, {}));
+  const ranked = rankMembers(state.members, cumulativeStats(state.sessions, {}), 'auto');
   const grades = gradesFromRanking(ranked, state.members);
   const byId = new Map(state.members.map((m) => [m.id, m]));
   root.append(h('div', { class: 'panel' },
-    h('div', { class: 'panel-head' }, h('h2', {}, '순위'), h('span', { class: 'muted' }, '자동순위는 누적 승률(3경기 이상), 수기순위가 있으면 그것을 우선해요. 등급은 자동(위에서부터 1/3씩 A·B·C)이고, 등급을 눌러 직접 정할 수도 있어요.')),
+    h('div', { class: 'panel-head' }, h('h2', {}, '순위'), h('span', { class: 'muted' }, '수기순위와 자동순위는 따로예요. 일반·청백전 대진은 수기순위(없으면 자동순위), 레벨전은 자동등급을 써요. 자동순위는 누적 승률(3경기 이상), 자동등급은 자동순위 위에서부터 1/3씩 A·B·C예요. 등급을 눌러 직접 정할 수도 있어요.')),
     ranked.length === 0 ? h('p', { class: 'empty' }, '회원을 먼저 추가해 주세요') :
     h('table', { class: 'list' },
-      h('thead', {}, h('tr', {}, ['순위', '이름', '수기순위', '자동순위', '누적승률', '경기', '등급'].map((t, i) => h('th', { class: i >= 2 && i !== 4 ? 'num' : '' }, t)))),
-      h('tbody', {}, ranked.map((r) => h('tr', { class: r.insufficient && r.finalRank == null ? 'dim' : '' },
-        h('td', {}, r.finalRank ?? '기록 부족'),
+      h('thead', {}, h('tr', {}, ['이름', '수기순위', '자동순위', '누적승률', '경기', '등급'].map((t, i) => h('th', { class: i >= 1 && i !== 3 ? 'num' : '' }, t)))),
+      h('tbody', {}, ranked.map((r) => h('tr', { class: r.insufficient && r.manualRank == null ? 'dim' : '' },
         h('td', {}, h('b', {}, byId.get(r.memberId)?.name)),
         h('td', { class: 'num' }, h('button', { class: 'chip' + (r.manualRank ? ' on' : ''), onclick: () => setManual(byId.get(r.memberId), ranked.length, app) }, r.manualRank ?? '입력')),
-        h('td', { class: 'num' }, r.autoRank ?? '-'),
+        h('td', { class: 'num' }, r.autoRank ?? '기록 부족'),
         h('td', {}, r.row.games ? `${pct(r.row.winRate)} (${r.row.wins}-${r.row.losses})` : '-'),
         h('td', { class: 'num' }, r.row.games),
         h('td', { class: 'num' }, h('button', { class: 'grade-btn' + (byId.get(r.memberId)?.manualGrade ? ' manual' : ''), onclick: () => setGrade(byId.get(r.memberId), app) },
@@ -273,7 +272,7 @@ function renderRank(root, state, app) {
 
 async function setGrade(member, app) {
   const options = [{ value: 'auto', label: '자동', primary: !member.manualGrade }, ...['A', 'B', 'C'].map((k) => ({ value: k, label: k, primary: member.manualGrade === k }))];
-  const v = await pickOption({ title: `${member.name} · 등급 (자동은 순위로 정해져요)`, options, columns: 4 });
+  const v = await pickOption({ title: `${member.name} · 등급 (자동은 자동순위로 정해져요)`, options, columns: 4 });
   if (v == null) return;
   app.keepScroll = true;
   await app.saveMember({ ...member, manualGrade: v === 'auto' ? null : v });

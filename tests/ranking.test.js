@@ -1,5 +1,5 @@
 import { test, eq, ok } from './harness.js';
-import { rankMembers, gradesFromRanking } from '../js/core/ranking.js';
+import { rankMembers, gradesFromRanking, basisFor } from '../js/core/ranking.js';
 
 const mem = (id, extra = {}) => ({ id, name: id, gender: 'M', phone: '', manualRank: null, active: true, ...extra });
 const row = (memberId, games, wins, gf = wins * 6, ga = 0) => ({ memberId, games, wins, losses: games - wins, winRate: games ? wins / games : 0, gamesFor: gf, gamesAgainst: ga });
@@ -22,3 +22,12 @@ test('10명 → A4 B4 C2', () => { const g = gradesFromRanking(rankMembers(M10, 
 test('기록 부족은 B', () => eq(gradesFromRanking(rankMembers(M, rows)).newbie, 'B'));
 test('탈퇴 회원 제외', () => ok(!rankMembers([...M, mem('gone', {active:false})], [...rows, row('gone', 5, 5)]).some(x=>x.memberId==='gone')));
 test('수기 등급이 자동 등급보다 우선', () => { const ms = M9.map((m) => m.id === 'p0' ? { ...m, manualGrade: 'C' } : m); const g = gradesFromRanking(rankMembers(ms, rows9), ms); eq(g.p0, 'C'); eq(g.p8, 'C'); });
+test('자동 기준: 수기순위가 순위·등급에 영향 없음', () => {
+  const ms = M9.map((m, i) => ({ ...m, manualRank: 9 - i })); // 수기순위는 기록과 정반대
+  const auto = rankMembers(ms, rows9, 'auto'), manual = rankMembers(ms, rows9);
+  eq(auto.map((x) => x.memberId), M9.map((m) => m.id)); eq(gradesFromRanking(auto).p0, 'A'); eq(gradesFromRanking(manual).p0, 'C'); eq(manual[0].memberId, 'p8');
+});
+test('자동 기준: 기록 부족은 수기순위가 있어도 자동순위 없음·B, 보이는 순서만 수기순위대로', () => {
+  const r = rankMembers([mem('가'), mem('나', { manualRank: 1 })], [], 'auto'); eq(r.map((x) => [x.memberId, x.finalRank]), [['나', null], ['가', null]]); eq(gradesFromRanking(r).나, 'B');
+});
+test('대진 기준: 일반·청백전은 수기, 레벨전은 자동', () => eq(['rotation', undefined, 'team', 'level'].map(basisFor), ['manual', 'manual', 'manual', 'auto']));

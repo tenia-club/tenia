@@ -5,6 +5,7 @@ import { toast } from './picker.js';
 import { withSync } from '../sync.js';
 import { cloud } from '../cloud.js';
 import { uid } from './util.js';
+import { openExport } from './export.js';
 
 const TAB_MODULES = { 1: './tab-members.js', 2: './tab-records.js', 3: './tab-bracket.js', 4: './tab-partners.js', 5: './tab-fees.js' };
 
@@ -100,6 +101,7 @@ async function start() {
   await app.state.store.sync.load();
   await app.refresh();
   document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => app.showTab(Number(b.dataset.tab))));
+  document.getElementById('export-btn').addEventListener('click', () => openExport(app.state));
   await app.showTab(3);
   setupSync(app.state.store.sync).catch((e) => console.warn('sync', e));
   setupServiceWorker().catch((e) => console.warn('service worker', e));

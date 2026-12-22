@@ -47,3 +47,13 @@ export function cumulativeStats(sessions, range = {}) {
   return aggregate(playerResults(sessions.filter((s) => inRange(s.date, range))));
 }
 export { inRange };
+
+// 승률 → 경기 수 → 이름 순서로 놓고 순위를 붙인다(승률과 경기 수가 같으면 같은 순위)
+export function rankStats(rows, nameOf) {
+  const sorted = [...rows].sort((a, b) => b.winRate - a.winRate || b.games - a.games || nameOf(a.memberId).localeCompare(nameOf(b.memberId), 'ko'));
+  let rank = 1;
+  return sorted.map((r, i) => {
+    if (i && (sorted[i - 1].winRate !== r.winRate || sorted[i - 1].games !== r.games)) rank = i + 1;
+    return { ...r, rank };
+  });
+}

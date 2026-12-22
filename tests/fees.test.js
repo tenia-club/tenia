@@ -1,4 +1,5 @@
 import { test, eq } from './harness.js';
+import { feeCsv } from '../js/core/export.js';
 import { FEES, sessionFees, feeTotals, periodKey } from '../js/core/fees.js';
 
 const S = (date, matches, extra = {}) => ({ id: 's_' + date, date, attendees: [
@@ -100,4 +101,16 @@ test('선납으로 낸 날은 직접 납부로 표시하지 않음', () => eq(pi
 test('선납 회원은 미납 대신 마이너스 잔액으로 표시', () => {
   const ps = feeTotals([one('2026-12-05', 6, 0), one('2026-12-12', 6, 4)], 'month', MEM([{ date: '2026-12-01', amount: 2000 }, { date: '2026-12-10', amount: 10000 }]));
   eq([pick(ps[0]).unpaid, pick(ps[0]).balance, ps[0].unpaid], [0, 5000, 7000]);
+});
+
+test('엑셀로 내보내기: 금액은 숫자, 합계 줄, 한글 표시, 특수 글자 이름', () => {
+  const p = feeTotals([S('2026-12-19', [M(['m1', 'm2'], ['m3', 'g1'], 6, 0)], { lateFees: { m1: { comment: true } } })], 'day', [{ id: 'm3', prepay: [{ date: '2026-12-01', amount: 10000 }] }])[0];
+  const names = { m1: '가,나', m2: '=1+1', m3: '박"세' };
+  const csv = feeCsv(p.people, (r) => names[r.memberId] || r.guestName);
+  eq(csv[0], '\ufeff'); const L = csv.slice(1).trimEnd().split('\r\n');
+  eq(L[0], '이름,패,0패,게임비,댓글지각,정모지각,불참,합계,선납 넣음,선납에서 뺌,미납,선납 잔액');
+  eq(L.find((x) => x.startsWith('"가,나"')), '"가,나",0,0,0,3000,0,0,3000,0,0,3000,');
+  eq(L.find((x) => x.startsWith('"박""세"')), '"박""세",1,1,6000,0,0,0,6000,10000,6000,0,4000');
+  eq(L.some((x) => x.startsWith("'=1+1,")), true);
+  eq(L[L.length - 1], '합계,2,2,12000,3000,0,0,15000,10000,6000,9000,');
 });
