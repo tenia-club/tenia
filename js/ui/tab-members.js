@@ -1,6 +1,6 @@
 // 탭 1 · 회원명단·순위 (4자리 암호)
 import { h, pct, uid, dateLabel } from './util.js';
-import { guestRoster, memberStatus, STATUS_LABEL } from '../core/roster.js';
+import { guestRoster, hasRecord, memberStatus, STATUS_LABEL } from '../core/roster.js';
 import { pickOption, confirmDialog, promptText, toast } from './picker.js';
 import { hashPin, hashLogoPin, logoZoneAt } from '../core/pin.js';
 import { cumulativeStats } from '../core/stats.js';
@@ -194,11 +194,28 @@ async function importRows(list, state, app) {
   app.rerender();
 }
 
+// 잘못 넣은 회원 지우기. 기록이 있으면 지우지 않고 탈퇴로 안내한다
+async function deleteMember(m, state, app) {
+  const blocked = async () => {
+    const now = (await state.store.getMembers()).find((x) => x.id === m.id) || m; // 그새 다른 기기에서 기록이 들어왔을 수 있다
+    if (!hasRecord(now, await state.store.getSessions())) return false;
+    await confirmDialog(`${m.name} 님은 모임 참가나 선납 기록이 있어서 삭제할 수 없어요.\n\n그만둔 분이면 "수정" → "상태 바꾸기"에서 "탈퇴"로 바꿔 주세요. 지난 기록은 남아요.`, '알겠어요', '닫기');
+    return true;
+  };
+  if (await blocked()) return;
+  const all = state.store.sync.joined ? '함께 쓰는 모든 기기에서 ' : '';
+  if (!(await confirmDialog(`${m.name} 님을 삭제할까요?\n\n이름·연락처·출생연도가 ${all}지워지고 되돌릴 수 없어요.`, '삭제'))) return;
+  if (await blocked()) return;
+  if (await app.deleteMember(m.id)) toast(`${m.name} 님을 삭제했어요`);
+  app.rerender();
+}
+
 async function editMember(m, state, app) {
   const act = await pickOption({ title: m.name, columns: 3, options: [
     { value: 'name', label: '이름 바꾸기' }, { value: 'phone', label: '연락처' }, { value: 'status', label: '상태 바꾸기' },
-    { value: 'birth', label: '출생연도' }, { value: 'level', label: '레벨 직접 정하기' }] });
+    { value: 'birth', label: '출생연도' }, { value: 'level', label: '레벨 직접 정하기' }, { value: 'delete', label: '삭제' }] });
   if (!act) return;
+  if (act === 'delete') return deleteMember(m, state, app);
   const next = { ...m };
   if (act === 'name') { const v = await promptText({ title: '새 이름', value: m.name }); if (!v) return; next.name = v; }
   if (act === 'phone') { const v = await promptText({ title: '연락처', value: m.phone }); if (v == null) return; next.phone = v; }

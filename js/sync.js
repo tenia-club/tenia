@@ -2,6 +2,7 @@
 // base = 마지막으로 인터넷과 같았던 내용. 지금 내용과 base가 다르면 아직 못 올린 수정이다(앱을 껐다 켜도 남는다)
 import { splitMember, joinMember, splitSession, joinSession, startOf, diff, apply, isEmpty } from './core/pieces.js';
 import { mergeBackup } from './core/merge.js';
+import { hasRecord } from './core/roster.js';
 
 // 화면이 갖고 있는 회원·모임에 "읽었을 때의 내용"을 붙여 둔다. 저장할 때 그 화면에서 고친 조각만 골라낸다
 // ({...m}로 베껴도 따라가고, 저장소와 백업 파일에는 들어가지 않는다)
@@ -11,6 +12,9 @@ const KINDS = {
   sessions: { split: splitSession, join: joinSession },
 };
 const NAMES = Object.keys(KINDS);
+// 지운 회원은 내용을 모두 비우고 이 표시만 남긴다. 표시가 있어야 다른 기기가 되살리지 않는다
+const GONE = { x: 'true' };
+const isGone = (p) => !!p && 'x' in p;
 const same = (a, b) => isEmpty(diff(a, b));
 
 // 저장소를 감싸서 저장할 때마다 맞추기가 끼어들게 한다. 나머지 쓰는 법은 그대로다
@@ -33,7 +37,7 @@ export function withSync(store, deviceId) {
 
   const local = (kind) => (kind === 'members' ? store.getMembers() : store.getSessions());
   const blank = (kind, p) => (kind === 'sessions' && p['f:date'] ? startOf(JSON.parse(p['f:date'])) : {});
-  const normal = (kind, id, p) => KINDS[kind].split(KINDS[kind].join(id, p));
+  const normal = (kind, id, p) => isGone(p) ? GONE : KINDS[kind].split(KINDS[kind].join(id, p));
 
   function push(kind, id, d) {
     if (isEmpty(d)) return;
@@ -82,6 +86,19 @@ export function withSync(store, deviceId) {
     tell();
   }
 
+  // 이 기기에서 지우기 + 올리기. 끊겨 있으면 "base는 있는데 기록이 없는 것"으로 남아 다음에 올라간다
+  async function remove(kind, id) {
+    const old = (await local(kind)).find((x) => x.id === id);
+    if (!old) return;
+    await store.applySync({ remove: [[kind, id]] });
+    if (ready[kind]) {
+      const known = sent[kind].get(id) || (await store.getBase(kind, id)) || KINDS[kind].split(old);
+      sent[kind].set(id, GONE);
+      push(kind, id, diff(known, GONE));
+    }
+    tell();
+  }
+
   let queued = false;
   function schedule() {
     if (queued) return;
@@ -92,7 +109,7 @@ export function withSync(store, deviceId) {
 
   // 인터넷에서 온 내용을 이 기기에 섞는다: 여기서 고친 조각은 여기 것, 나머지는 인터넷 것
   async function receive() {
-    const put = { members: [], sessions: [] }, base = [], up = [];
+    const put = { members: [], sessions: [] }, base = [], up = [], gone = [];
     for (const kind of NAMES) {
       if (!latest[kind].size && !ready[kind]) continue;
       const mine = new Map((await local(kind)).map((x) => [x.id, KINDS[kind].split(x)]));
@@ -102,17 +119,28 @@ export function withSync(store, deviceId) {
         const got = latest[kind].get(id);
         if (got?.pending || flying[kind].has(id)) continue; // 올린 것이 도착하면 다시 온다
         const l = mine.get(id), b = bases.get(id);
+        // 지운 것: 인터넷에서 지워졌거나, 이 기기에서 지우고 아직 못 올렸거나
+        const goneThere = isGone(got?.pieces), goneHere = !l && got && !goneThere && (isGone(sent[kind].get(id)) || (b && !isGone(b)));
+        // 지워지는 사이 이 기기에서 대진에 넣었거나 선납한 회원은 살린다
+        const keep = goneThere && l && kind === 'members' && hasRecord(KINDS[kind].join(id, l), await store.getSessions());
+        if ((goneThere && !keep) || goneHere) {
+          if (l) gone.push([kind, id]);
+          if (!isGone(b)) base.push([kind, id, goneThere ? GONE : normal(kind, id, got.pieces)]);
+          const d = diff(got.pieces, GONE);
+          if (isEmpty(d)) sent[kind].delete(id); else { sent[kind].set(id, GONE); up.push([kind, id, d]); }
+          continue;
+        }
         const r = got ? normal(kind, id, got.pieces) : blank(kind, l);
         const known = sent[kind].get(id) || b || (l ? blank(kind, l) : {});
-        const merged = normal(kind, id, apply(r, l ? diff(known, l) : {}));
+        const merged = keep ? l : normal(kind, id, apply(r, l ? diff(known, l) : {}));
         if (!l || !same(l, merged)) put[kind].push(KINDS[kind].join(id, merged));
         if (got && (!b || !same(b, r))) base.push([kind, id, r]);
         const d = diff(r, merged);
         if (isEmpty(d)) sent[kind].delete(id); else { sent[kind].set(id, merged); up.push([kind, id, d]); }
       }
     }
-    const changed = put.members.length + put.sessions.length > 0;
-    if (changed || base.length) await store.applySync({ ...put, base });
+    const changed = put.members.length + put.sessions.length + gone.length > 0;
+    if (changed || base.length) await store.applySync({ ...put, base, remove: gone });
     up.forEach((x) => push(...x));
     tell(changed);
   }
@@ -146,7 +174,7 @@ export function withSync(store, deviceId) {
     const cloudData = await r.readAll(deviceId);
     if (cloudData.busy) return { busy: true };
     const data = { members: await store.getMembers(), sessions: await store.getSessions() };
-    const theirs = Object.fromEntries(NAMES.map((k) => [k, cloudData[k].map((d) => KINDS[k].join(d.id, d.pieces))]));
+    const theirs = Object.fromEntries(NAMES.map((k) => [k, cloudData[k].filter((d) => !isGone(d.pieces)).map((d) => KINDS[k].join(d.id, d.pieces))]));
     const first = !cloudData.ready;
     const m = first ? { members: data.members, sessions: data.sessions, summary: null } : await mergeBackup(theirs, data, ask(theirs.members));
     if (!m || !(await confirm({ first, members: data.members.length, sessions: data.sessions.length, cloudMembers: theirs.members.length, cloudSessions: theirs.sessions.length, summary: m.summary }))) return null;
@@ -173,6 +201,8 @@ export function withSync(store, deviceId) {
     getSessions: async () => (await store.getSessions()).map((x) => tag('sessions', x)),
     putMember: (m) => lock(() => (sync.joined ? save('members', [m]) : store.putMember(m))),
     putSession: (s) => lock(() => (sync.joined ? save('sessions', [s]) : store.putSession(s))),
+    deleteMember: (id) => lock(() => (sync.joined ? remove('members', id) : store.deleteMember(id))),
+    deleteSession: (id) => lock(() => (sync.joined ? remove('sessions', id) : store.deleteSession(id))),
     putAll: (ms, ss) => lock(async () => {
       if (!sync.joined) return store.putAll(ms, ss);
       await save('members', ms, true); await save('sessions', ss, true);

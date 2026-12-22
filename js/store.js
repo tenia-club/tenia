@@ -28,6 +28,7 @@ export async function openStore(dbName = 'tenia') {
   const store = {
     getMembers: () => all('members'),
     putMember: (m) => put('members', m),
+    async deleteMember(id) { const tx = db.transaction('members', 'readwrite'); tx.objectStore('members').delete(id); await done(tx); },
     getSessions: () => all('sessions'),
     putSession: (s) => put('sessions', s),
     async deleteSession(id) { const tx = db.transaction('sessions', 'readwrite'); tx.objectStore('sessions').delete(id); await done(tx); },
@@ -80,10 +81,11 @@ export async function openStore(dbName = 'tenia') {
       const [keys, values] = await Promise.all([req(os.getAllKeys(range)), req(os.getAll(range))]);
       return new Map(keys.map((k, i) => [k.slice(pre.length), values[i]]));
     },
-    async applySync({ members = [], sessions = [], base = [] }) {
+    async applySync({ members = [], sessions = [], base = [], remove = [] }) {
       const tx = db.transaction(STORES, 'readwrite');
       members.forEach((m) => tx.objectStore('members').put(m));
       sessions.forEach((x) => tx.objectStore('sessions').put(x));
+      remove.forEach(([kind, id]) => tx.objectStore(kind).delete(id));
       base.forEach(([kind, id, p]) => tx.objectStore('settings').put(p, `sync:b:${kind}:${id}`));
       await done(tx);
     },

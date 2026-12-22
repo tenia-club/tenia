@@ -34,3 +34,6 @@ export function nameParts(name, { guest, female }) {
 export function isFemale(attendee, member) {
   return attendee?.memberId ? member?.gender === 'F' : attendee?.guestGender === 'F';
 }
+
+// 모임에 참가했거나 선납한 적이 있는 회원. 지우면 지난 대진과 파트너 기록이 깨지므로 삭제하지 않는다
+export const hasRecord = (m, sessions) => !!m.prepay?.length || sessions.some((s) => s.attendees.some((a) => a.memberId === m.id));

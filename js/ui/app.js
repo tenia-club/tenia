@@ -15,6 +15,7 @@ const app = {
     this.state.sessions = (await this.state.store.getSessions()).sort((a, b) => b.date.localeCompare(a.date));
   },
   saveMember(m) { return this.write(() => this.state.store.putMember(m)); },
+  deleteMember(id) { return this.write(() => this.state.store.deleteMember(id)); },
   saveSession(s) { return this.write(() => this.state.store.putSession(s)); },
   deleteSession(id) { return this.write(() => this.state.store.deleteSession(id)); },
   // 저장에 실패하면 알리고, 화면을 실제 저장된 내용으로 되돌린다

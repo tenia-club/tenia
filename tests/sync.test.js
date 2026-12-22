@@ -2,6 +2,7 @@ import { test, eq, ok } from './harness.js';
 import { openStore } from '../js/store.js';
 import { withSync } from '../js/sync.js';
 import { splitSession, joinSession, splitMember, joinMember, diff, apply } from '../js/core/pieces.js';
+import { hasRecord } from '../js/core/roster.js';
 import { newSession } from '../js/core/session-ops.js';
 
 const clone = (x) => JSON.parse(JSON.stringify(x));
@@ -113,3 +114,29 @@ test('맞추기: 넣자마자 되돌려도 되돌린 값이 남음', async () =>
 test('맞추기: 그만두면 아무것도 바뀌지 않음', async () => { const cloud = fakeCloud(), A = await makeDevice(cloud, people(), [day()]); eq(await A.store.sync.join(A.net.remote, never, async () => false), null); eq([A.net.writes, A.store.sync.joined], [0, false]); });
 test('맞추기: 백업에 맞추기 상태가 안 들어가고, 불러오면 맞추기가 끊김', async () => { const { A } = await pair(); const j = await A.store.exportBackup(); ok(!j.includes('sync:')); await A.store.importBackup(j); await A.store.sync.load(); eq(A.store.sync.joined, false); });
 test('백업: 함께 쓰는 분 이메일은 파일에 들어가지 않음', async () => { const { A } = await pair(); for (const k of ['allowedEmails', 'shareEmails']) await A.store.setSetting(k, ['a@b.com']); await A.store.setSetting('shareEmail', 'a@b.com'); ok(!(await A.store.exportBackup()).includes('a@b.com')); });
+
+const names = async (D) => (await D.store.getMembers()).map((m) => m.name).sort().join('');
+const plus = () => [[...people(), mem('m9', '자', { phone: '010-1' })], [day()]];
+test('삭제: 한 기기에서 지우면 다른 기기에서도 지워지고 연락처도 인터넷에서 없어짐', async () => {
+  const { cloud, A, B } = await pair(plus()); await A.store.deleteMember('m9'); await wait();
+  for (const D of [A, B]) eq(await names(D), P.slice().sort().join('')); eq(cloud.docs.members.m9, { x: 'true' });
+  const w = [A.net.writes, B.net.writes]; await wait(150); eq([A.net.writes, B.net.writes], w);
+});
+test('삭제: 끊긴 채 지우고 앱을 껐다 켜도 되살아나지 않음', async () => {
+  const { cloud, A, B } = await pair(plus()); A.net.setOnline(false); await A.store.deleteMember('m9'); A.store.sync.disconnect(); A.net.box = [];
+  const again = { ...A, store: withSync(A.raw, A.name), net: cloud.device() }; await again.store.sync.load(); again.store.sync.connect(again.net.remote); await wait();
+  for (const D of [again, B]) ok(!(await names(D)).includes('자'));
+});
+test('삭제: 지우는 사이 다른 기기가 연락처를 고쳐도 지워짐', async () => {
+  const { cloud, A, B } = await pair(plus()); B.net.setOnline(false); const m = (await B.store.getMembers()).find((x) => x.id === 'm9'); await B.store.putMember({ ...m, phone: '010-2' });
+  await A.store.deleteMember('m9'); await wait(); B.net.setOnline(true); await wait(); for (const D of [A, B]) ok(!(await names(D)).includes('자')); eq(cloud.docs.members.m9, { x: 'true' });
+});
+test('삭제: 지우는 사이 다른 기기가 참가자로 넣었으면 살림', async () => {
+  const { A, B } = await pair(plus()); B.net.setOnline(false); const s = await B.session(); s.attendees.push({ pid: 'm9', memberId: 'm9', arrive: null, leave: null }); await B.store.putSession(s);
+  await A.store.deleteMember('m9'); await wait(); B.net.setOnline(true); await wait(150);
+  for (const D of [A, B]) { ok((await names(D)).includes('자')); eq((await D.session()).attendees.length, 9); eq((await D.store.getMembers()).find((x) => x.id === 'm9').phone, '010-1'); }
+});
+test('삭제: 지운 뒤 새로 맞추기 시작한 기기에도 나타나지 않음', async () => {
+  const { cloud, A } = await pair(plus()); await A.store.deleteMember('m9'); await wait(); const C = await makeDevice(cloud); await C.store.sync.join(C.net.remote, never, async () => true); await wait(); eq(await names(C), P.slice().sort().join(''));
+});
+test('삭제: 기록 있는 회원 구분', () => { eq([hasRecord({ id: 'm0' }, [day()]), hasRecord({ id: 'm9' }, [day()]), hasRecord({ id: 'm9', prepay: [{ date: 'd', amount: 1 }] }, []), hasRecord({ id: 'm9', prepay: [] }, [])], [true, false, true, false]); });
