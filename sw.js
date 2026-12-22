@@ -1,5 +1,5 @@
 // 오프라인 캐시. 앱을 고쳐서 올릴 때마다 CACHE 버전을 올린다.
-const CACHE = 'tenia-v18';
+const CACHE = 'tenia-v19';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'icons/logo.jpg', 'icons/croc.png',
@@ -11,7 +11,8 @@ const FILES = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)));
+  // 브라우저가 10분쯤 갖고 있는 옛 파일이 새 버전에 섞이지 않게 인터넷에서 새로 받는다
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))));
   // 새 버전은 기다림 상태로 둔다. 앱이 "지금 적용"을 누를 때 넘어간다.
 });
 
