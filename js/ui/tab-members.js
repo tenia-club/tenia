@@ -285,6 +285,9 @@ function renderSettings(root, state, app) {
     try { await state.store.importBackup(await f.text()); await app.refresh(); toast('백업을 불러왔어요'); app.rerender(); }
     catch (e) { toast(e.message); }
   } });
+  const email = h('input', { type: 'email', class: 'share-email', placeholder: '받는 사람 이메일', 'aria-label': '공유 이메일', autocomplete: 'off',
+    onchange: () => state.store.setSetting('shareEmail', email.value.trim()) });
+  state.store.getSetting('shareEmail').then((v) => { if (v && !email.value) email.value = v; });
   root.append(h('div', { class: 'panel' },
     h('div', { class: 'panel-head' }, h('h2', {}, '설정')),
     h('div', { class: 'row' },
@@ -292,6 +295,9 @@ function renderSettings(root, state, app) {
       h('button', { class: 'secondary', onclick: () => exportBackup(state) }, '백업 내보내기'),
       h('button', { class: 'secondary', onclick: () => mergeInput.click() }, '합치기'), mergeInput,
       h('button', { class: 'secondary', onclick: () => file.click() }, '백업 불러오기'), file),
+    h('div', { class: 'row share-row' }, h('b', {}, '공유 이메일'), email,
+      h('button', { class: 'secondary', onclick: () => mailBackup(email.value.trim(), state) }, '메일로 보내기')),
+    h('p', { class: 'muted' }, '"메일로 보내기"는 백업 파일을 저장하고, 받는 사람이 채워진 메일 창을 열어요. 파일은 메일 창에서 직접 첨부해 주세요.'),
     h('p', { class: 'muted' }, '기록은 이 기기에만 저장돼요. 다른 기기와 맞추려면 "백업 내보내기"로 파일을 보내고, 받은 기기에서 "합치기"를 누르세요. 파일에 연락처가 들어 있으니 입력하는 분에게만 보내세요.'),
     h('p', { class: 'muted' }, '"합치기"는 지금 기록에 더하고, "백업 불러오기"는 지금 기록을 지우고 바꿔요.')));
 }
@@ -334,17 +340,36 @@ async function changePin(state, app) {
   app.rerender();
 }
 
-async function exportBackup(state) {
+async function backupFile(state) {
   const json = await state.store.exportBackup();
   const d = new Date();
   const name = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}_테니아대진표_백업.json`;
-  const blob = new Blob([json], { type: 'application/json' });
-  const fileObj = new File([blob], name, { type: 'application/json' });
-  // 크롬은 .json 공유를 막는 기기가 많아, 안 되면 같은 내용을 .txt로 보낸다(불러오기·합치기는 내용으로 읽는다)
-  const txt = new File([json], name.replace(/\.json$/, '.txt'), { type: 'text/plain' });
-  const share = [fileObj, txt].find((f) => navigator.canShare?.({ files: [f] }));
-  if (share) { try { await navigator.share({ files: [share], title: share.name }); return; } catch (e) { if (e.name === 'AbortError') return; } }
-  const a = h('a', { href: URL.createObjectURL(blob), download: name });
+  return { json, name };
+}
+
+function saveFile({ json, name }) {
+  const a = h('a', { href: URL.createObjectURL(new Blob([json], { type: 'application/json' })), download: name });
   document.body.append(a); a.click(); a.remove();
+}
+
+async function exportBackup(state) {
+  const f = await backupFile(state);
+  // 크롬은 .json 공유를 막는 기기가 많아, 안 되면 같은 내용을 .txt로 보낸다(불러오기·합치기는 내용으로 읽는다)
+  const fileObj = new File([f.json], f.name, { type: 'application/json' });
+  const txt = new File([f.json], f.name.replace(/\.json$/, '.txt'), { type: 'text/plain' });
+  const share = [fileObj, txt].find((x) => navigator.canShare?.({ files: [x] }));
+  if (share) { try { await navigator.share({ files: [share], title: share.name }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  saveFile(f);
   toast('백업 파일을 저장했어요');
+}
+
+// 웹 앱은 메일에 파일을 대신 붙일 수 없어, 파일을 저장한 뒤 받는 사람만 채운 메일 창을 연다
+async function mailBackup(email, state) {
+  if (!/^[^\s@,?&]+@[^\s@,?&]+\.[^\s@,?&]+$/.test(email)) { toast('이메일 주소를 확인해 주세요 (예: name@example.com)'); return; }
+  await state.store.setSetting('shareEmail', email);
+  const f = await backupFile(state);
+  saveFile(f);
+  if (!(await confirmDialog(`백업 파일을 저장했어요.\n\n메일 창이 열리면 "다운로드" 폴더에서 아래 파일을 첨부해 주세요.\n${f.name}\n\n받는 사람: ${email}`, '메일 열기'))) return;
+  const body = `첨부한 백업 파일을 저장한 뒤, 테니아대진표 앱의 "회원·순위" 탭 맨 아래 설정에서 "합치기"를 눌러 골라 주세요.`;
+  location.href = `mailto:${encodeURIComponent(email).replace('%40', '@')}?subject=${encodeURIComponent('테니아대진표 백업')}&body=${encodeURIComponent(body)}`;
 }

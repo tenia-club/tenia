@@ -639,3 +639,5 @@ body { letter-spacing: 0; }
   table.list td, table.list th, .tag { white-space: nowrap; }
   table.list .contact { flex-wrap: nowrap; }
 }
+.share-row { margin-top: 14px; }
+.share-email { flex: 1 1 220px; max-width: 340px; min-width: 0; min-height: 44px; padding: 8px 14px; font: inherit; font-size: 16px; color: inherit; background: #fff; border: 2px solid var(--line, #bfe3e6); border-radius: 14px; }
