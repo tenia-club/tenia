@@ -54,6 +54,25 @@ export function finalMoves(session, levelOf, birthYear = {}) {
   return Object.fromEntries(LEVELS.map((L) => [L, { up: pick(manual[L]?.up, auto[L].up), down: pick(manual[L]?.down, auto[L].down) }]));
 }
 
+// 조(코트)로 나눠 치는 방식: 레벨전 ABC전('level')과 AB전('ab')
+export const hasGroups = (mode) => mode === 'level' || mode === 'ab';
+
+// 레벨전 순위: 레벨 A→B→C 먼저, 같은 레벨은 수기순위 → 자동순위 → 이름순. people: [{ id, level, manualRank, autoRank, name }]
+export function levelOrder(people) {
+  const lv = (x) => { const i = LEVELS.indexOf(x.level); return i < 0 ? 1 : i; };
+  return [...people].sort((x, y) => lv(x) - lv(y) || (x.manualRank ?? 1e9) - (y.manualRank ?? 1e9) || (x.autoRank ?? 1e9) - (y.autoRank ?? 1e9) ||
+    String(x.name ?? '').localeCompare(String(y.name ?? ''), 'ko')).map((x) => x.id);
+}
+
+// AB전: 레벨전 순위 순서(order)대로 위 절반은 A조, 나머지는 B조(홀수면 A조가 1명 많음)
+// keep: 이미 정해진 조. 있으면 그대로 두고, 새로 온 사람은 A조 맨 아래 사람보다 순위가 높을 때만 A조
+export function splitAB(order, keep = {}) {
+  const kept = order.filter((p) => keep[p] === 'A' || keep[p] === 'B');
+  if (!kept.length) return Object.fromEntries(order.map((p, i) => [p, i < Math.ceil(order.length / 2) ? 'A' : 'B']));
+  const lastA = Math.max(-1, ...kept.filter((p) => keep[p] === 'A').map((p) => order.indexOf(p)));
+  return Object.fromEntries(order.map((p, i) => [p, kept.includes(p) ? keep[p] : i < lastA ? 'A' : 'B']));
+}
+
 // date 당일 시작 시점의 회원 레벨. 그 전 레벨별 모임의 승급·강등을 차례로 반영
 export function memberLevels(members, sessions, date, fallback = {}) {
   const levels = {};

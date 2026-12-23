@@ -1,4 +1,5 @@
 // 대진표 이미지(캔버스) 만들기와 공유
+import { hasGroups } from '../core/levels.js';
 import { dateLabel } from './util.js';
 
 const FONT = "'Jua', -apple-system, 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', sans-serif";
@@ -71,7 +72,7 @@ export async function renderBracketImage(session, nameOf) {
       const x = PAD + 28 + col * (courtW + GAP), cy = y + 70 + row * (230 + GAP);
       roundRect(ctx, x, cy, courtW, 230, 16, C.court, C.line);
       ctx.fillStyle = C.green; ctx.font = `800 24px ${FONT}`; ctx.textAlign = 'left';
-      ctx.fillText(`${m.court}코트` + (m.group && session.mode === 'level' ? ` · ${m.group}조` : ''), x + 20, cy + 38);
+      ctx.fillText(`${m.court}코트` + (m.group && hasGroups(session.mode) ? ` · ${m.group}조` : ''), x + 20, cy + 38);
       ctx.textAlign = 'center';
       ctx.fillStyle = C.ink; ctx.font = `800 34px ${FONT}`;
       const sideOf = (t) => { const sd = session.mode === 'team' ? session.attendees.find((x) => x.pid === t[0])?.team : null; return sd ? (sd === 'blue' ? '[청] ' : '[백] ') : ''; };

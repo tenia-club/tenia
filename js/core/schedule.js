@@ -1,5 +1,6 @@
 // 로테이션 복식 자동 대진
 import { makeRng } from './rng.js';
+import { hasGroups } from './levels.js';
 
 export const GRADE_POINTS = { A: 3, B: 2, C: 1 };
 
@@ -151,33 +152,39 @@ function attempt(input, seed) {
       pushRound(kt > 0 ? arrangeTeam(cb, cw, kt, ctx, rng) : [], [...cb, ...cw]);
       return;
     }
-    if (mode === 'level') {
+    if (hasGroups(mode)) {
+      const GS = mode === 'ab' ? ['A', 'B'] : ['A', 'B', 'C'];
       const byLevel = { A: [], B: [], C: [] };
       avail.forEach((p) => (byLevel[ctx.grade[p]] || byLevel.B).push(p));
       const cnt = { A: 0, B: 0, C: 0 };
       const played = (g) => byLevel[g].reduce((n, p) => n + games[p], 0);
-      // 코트 3면 이상: 1코트 A조, 2코트 B조, 3코트 C조 고정. 남는 코트(4면부터)만 고르게 나눈다
-      const fixed = courts >= 3;
-      if (fixed) ['A', 'B', 'C'].forEach((g) => { if (byLevel[g].length >= 4) cnt[g] = 1; });
-      for (let t = fixed ? 3 : 0; t < courts; t++) {
-        const cand = ['A', 'B', 'C'].filter((g) => byLevel[g].length >= 4 * (cnt[g] + 1));
+      // 코트가 조 수 이상: 1코트 A조, 2코트 B조, (ABC전은) 3코트 C조 고정. 남는 코트만 고르게 나눈다
+      const fixed = courts >= GS.length;
+      if (fixed) GS.forEach((g) => { if (byLevel[g].length >= 4) cnt[g] = 1; });
+      // 코트가 모자라도(ABC전 2면) 1코트는 늘 A조. 1면뿐이면 다른 조가 못 치게 되므로 돌아가며 쓴다
+      const aFirst = !fixed && courts >= 2 && byLevel.A.length >= 4;
+      if (aFirst) cnt.A = 1;
+      // A조가 4명이 안 되는 라운드는 1코트를 비우지 않고 남는 코트처럼 다른 조가 돌아가며 쓴다
+      const freeOne = fixed && byLevel.A.length < 4;
+      const extraCourts = [...(freeOne ? [1] : []), ...Array.from({ length: Math.max(0, courts - GS.length) }, (_, i) => GS.length + 1 + i)];
+      for (let t = fixed ? courts - extraCourts.length : aFirst ? 1 : 0; t < courts; t++) {
+        const cand = GS.filter((g) => byLevel[g].length >= 4 * (cnt[g] + 1));
         if (!cand.length) break;
         cand.sort((x, y) => (played(x) + 4 * cnt[x]) / byLevel[x].length - (played(y) + 4 * cnt[y]) / byLevel[y].length);
         cnt[cand[0]]++;
       }
       const matches = [], chosen = [];
-      let extraCourt = 4;
-      for (const g of ['A', 'B', 'C']) {
+      for (const g of GS) {
         const n = byLevel[g].length;
         if (!n) continue;
         byLevel[g].forEach((p) => { expected[p] += (4 * cnt[g]) / n; });
         if (!cnt[g]) continue;
         const cg = order(byLevel[g]).slice(0, 4 * cnt[g]);
         chosen.push(...cg);
-        arrangeRound(cg, cnt[g], 0, ctx, rng, null).forEach((m, j) => matches.push({ ...m, group: g, ...(fixed ? { court: j === 0 ? ' ABC'.indexOf(g) : extraCourt++ } : {}) }));
+        arrangeRound(cg, cnt[g], 0, ctx, rng, null).forEach((m, j) => matches.push({ ...m, group: g, ...(fixed ? { court: j === 0 ? ' ABC'.indexOf(g) : extraCourts.shift() } : {}) }));
       }
       matches.sort((x, y) => (x.court ?? 0) - (y.court ?? 0));
-      pushRound(matches, chosen, { small: ['A', 'B', 'C'].filter((g) => byLevel[g].length > 0 && byLevel[g].length < 4) });
+      pushRound(matches, chosen, { small: GS.filter((g) => byLevel[g].length > 0 && byLevel[g].length < 4) });
       return;
     }
 
@@ -223,7 +230,7 @@ function warningsFor(best, input) {
       w.push({ code: 'GENDER_IMBALANCE', round: ri, message: `${ri + 1}라운드: 혼복 ${inf.mixedCourts}면, 섞은 코트 ${r.matches.length - inf.mixedCourts}면` });
     }
   });
-  if (input.mode === 'level') {
+  if (hasGroups(input.mode)) {
     for (const g of ['A', 'B', 'C']) {
       const rs = best.info.map((inf, ri) => (inf.small?.includes(g) ? ri + 1 : 0)).filter(Boolean);
       if (rs.length) w.push({ code: 'LEVEL_TOO_SMALL', message: `${g}조는 4명이 안 돼 경기가 없는 라운드가 있어요 (${rs.join('·')}라운드)` });
@@ -319,7 +326,7 @@ export function checkRound(round, ctx) {
       const sd = (p) => ctx.sides?.[p];
       if (sd(m.a[0]) !== sd(m.a[1]) || sd(m.b[0]) !== sd(m.b[1]) || sd(m.a[0]) === sd(m.b[0])) issues.push({ court: m.court, code: 'TEAM_MIX', block: false, label: '청백 섞임' });
     }
-    if (ctx.mode === 'level' && new Set([...m.a, ...m.b].map((p) => ctx.grades[p] || 'B')).size > 1) issues.push({ court: m.court, code: 'LEVEL_MIX', block: false, label: '다른 조와 섞임' });
+    if (hasGroups(ctx.mode) && new Set([...m.a, ...m.b].map((p) => ctx.grades[p] || 'B')).size > 1) issues.push({ court: m.court, code: 'LEVEL_MIX', block: false, label: '다른 조와 섞임' });
     if ([m.a, m.b].some((t) => pairsBefore.has(pairKey(t[0], t[1])))) issues.push({ court: m.court, code: 'PARTNER_REPEAT', block: false, label: '같은 파트너 반복' });
   }
   return issues;

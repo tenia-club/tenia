@@ -6,6 +6,7 @@ import { hashPin, hashLogoPin, logoZoneAt } from '../core/pin.js';
 import { cumulativeStats } from '../core/stats.js';
 import { rankMembers, gradesFromRanking } from '../core/ranking.js';
 import { levelsFor } from './tab-bracket.js';
+import { levelOrder } from '../core/levels.js';
 import { todayISO } from '../core/time.js';
 import { mergeBackup } from '../core/merge.js';
 import { cloud } from '../cloud.js';
@@ -255,12 +256,19 @@ function renderRank(root, state, app) {
   const ranked = rankMembers(state.members, cumulativeStats(state.sessions, {}), 'auto');
   const grades = gradesFromRanking(ranked, state.members);
   const byId = new Map(state.members.map((m) => [m.id, m]));
+  const byLevel = state.rankSort === 'level';
+  const levels = levelsFor({ id: null, date: '9999-12-31', mode: 'level' }, state);
+  const rowOf = new Map(ranked.map((r) => [r.memberId, r]));
+  const rows = !byLevel ? ranked : levelOrder(ranked.map((r) => ({ id: r.memberId, level: levels[r.memberId], manualRank: r.manualRank, autoRank: r.autoRank, name: byId.get(r.memberId)?.name }))).map((id) => rowOf.get(id));
+  const sortBtn = (k, label) => h('button', { class: (byLevel ? 'level' : 'auto') === k ? 'on' : '', onclick: () => { state.rankSort = k; app.keepScroll = true; app.rerender(); } }, label);
   root.append(h('div', { class: 'panel' },
-    h('div', { class: 'panel-head' }, h('h2', {}, '순위'), h('span', { class: 'muted' }, '수기순위와 자동순위는 따로예요. 일반·청백전 대진은 수기순위(없으면 자동순위), 레벨전은 자동등급을 써요. 자동순위는 누적 승률(3경기 이상), 자동등급은 자동순위 위에서부터 1/3씩 A·B·C예요. 등급을 눌러 직접 정할 수도 있어요.')),
+    h('div', { class: 'panel-head' }, h('h2', {}, '순위'), h('div', { class: 'seg' }, sortBtn('auto', '자동순위'), sortBtn('level', '레벨전 순위'))),
+    h('p', { class: 'muted' }, byLevel ? '레벨 A·B·C 순서로 놓고, 같은 레벨에서는 수기순위가 높은 사람부터예요(수기순위가 없으면 그 뒤에 자동순위 순). AB전은 이 순서로 참가자를 반씩 나눠요.' : '수기순위와 자동순위는 따로예요. 일반·청백전 대진은 수기순위(없으면 자동순위), 레벨전은 자동등급을 써요. 자동순위는 누적 승률(3경기 이상), 자동등급은 자동순위 위에서부터 1/3씩 A·B·C예요. 등급을 눌러 직접 정할 수도 있어요.'),
     ranked.length === 0 ? h('p', { class: 'empty' }, '회원을 먼저 추가해 주세요') :
     h('table', { class: 'list' },
-      h('thead', {}, h('tr', {}, ['이름', '수기순위', '자동순위', '누적승률', '경기', '등급'].map((t, i) => h('th', { class: i >= 1 && i !== 3 ? 'num' : '' }, t)))),
-      h('tbody', {}, ranked.map((r) => h('tr', { class: r.insufficient && r.manualRank == null ? 'dim' : '' },
+      h('thead', {}, h('tr', {}, byLevel ? [h('th', { class: 'num' }, '순위'), h('th', {}, '레벨')] : null, ['이름', '수기순위', '자동순위', '누적승률', '경기', '등급'].map((t, i) => h('th', { class: i >= 1 && i !== 3 ? 'num' : '' }, t)))),
+      h('tbody', {}, rows.map((r, i) => h('tr', { class: r.insufficient && r.manualRank == null ? 'dim' : '' },
+        byLevel ? [h('td', { class: 'num' }, i + 1), h('td', {}, h('span', { class: 'tag group' }, levels[r.memberId]))] : null,
         h('td', {}, h('b', {}, byId.get(r.memberId)?.name)),
         h('td', { class: 'num' }, h('button', { class: 'chip' + (r.manualRank ? ' on' : ''), onclick: () => setManual(byId.get(r.memberId), ranked.length, app) }, r.manualRank ?? '입력')),
         h('td', { class: 'num' }, r.autoRank ?? '기록 부족'),

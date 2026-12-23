@@ -54,3 +54,25 @@ test('regenerate: 세션 방식 유지', () => {
 });
 test('레벨별: 1코트 A조, 2코트 B조, 3코트 C조 고정', () => { const r = levelGen(levels(8, 6, 6)); ok(r.rounds.every((x) => x.matches.every((m) => m.court === ' ABC'.indexOf(m.group)))); });
 test('레벨별: C조가 4명 미만이면 3코트는 비고 1·2코트는 그대로', () => { const r = levelGen(levels(8, 6, 3)); ok(r.rounds.every((x) => x.matches.map((m) => m.court + m.group).join() === '1A,2B')); });
+
+// 레벨전 AB전
+const abGen = (nA, nB, extra = {}) => { const ps = levels(nA, nB, 0); return { ps, r: levelGen(ps, 1, { mode: 'ab', ...extra }) }; };
+test('AB전: 같은 조끼리만, 1코트 A조·2코트 B조, 라운드마다 3면', () => { const { r } = abGen(9, 9); ok(r.rounds.every((x) => x.matches.length === 3 && x.matches[0].court === 1 && x.matches[0].group === 'A' && x.matches[1].court === 2 && x.matches[1].group === 'B' && x.matches[2].court === 3)); ok(allMatches(r).every((m) => [...m.a, ...m.b].every((p) => p[0] === m.group))); ok(r.rounds.every(noDuplicates)); });
+test('AB전: 3코트를 두 조가 고르게 나눠 써 경기 수 차 1 이하', () => { const { ps, r } = abGen(9, 9); const n = gamesPerPlayer(r, ps); ok(Math.max(...n) - Math.min(...n) <= 1, n.join(',')); });
+test('AB전: 코트 2면이면 A조·B조 한 면씩', () => { const { r } = abGen(8, 7, { courts: 2 }); ok(r.rounds.every((x) => x.matches.map((m) => m.court + m.group).join() === '1A,2B')); });
+test('AB전: 다른 조와 섞이면 알림', () => { const all = [true]; ok(checkRound({ index: 0, matches: [{ court: 1, a: ['a', 'b'], b: ['c', 'd'] }] }, { grades: { a: 'A', b: 'A', c: 'B', d: 'A' }, genders: {}, mode: 'ab', avail: { a: all, b: all, c: all, d: all } }).some((i) => i.code === 'LEVEL_MIX')); });
+test('레벨전: 코트 수와 상관없이(2면 이상) 모든 라운드 1코트는 A조', () => {
+  for (const courts of [2, 3, 4, 5]) for (const seed of [1, 2, 3]) {
+    const abc = levelGen(levels(6, 7, 6), seed, { courts }), ab = levelGen(levels(9, 8, 0), seed, { courts, mode: 'ab' });
+    for (const r of [abc, ab]) ok(r.rounds.every((x) => x.matches.find((m) => m.court === 1)?.group === 'A'), `${courts}면`);
+  }
+});
+test('레벨전 ABC전 2면: 2코트는 B조·C조가 돌아가며', () => { const g = levelGen(levels(6, 7, 6), 1, { courts: 2 }).rounds.map((x) => x.matches[1].group); ok(g.includes('B') && g.includes('C') && !g.includes('A'), g.join('')); });
+test('레벨전: A조가 4명 미만이면 1코트를 다른 조가 돌아가며 씀', () => {
+  const r = levelGen(levels(3, 9, 9), 1); ok(r.rounds.every((x) => x.matches.length === 3 && x.matches[0].court === 1 && x.matches.every((m) => m.group !== 'A') && noDuplicates(x)));
+  const g = r.rounds.map((x) => x.matches[0].group); ok(g.includes('B') && g.includes('C'), g.join(''));
+});
+test('레벨전: A조가 늦게 모이면 모인 라운드부터 1코트는 A조', () => {
+  const ps = levels(5, 9, 6).map((p) => (p.pid === 'A0' || p.pid === 'A1' ? { ...p, avail: T6.map((_, i) => i >= 2) } : p));
+  const c1 = levelGen(ps, 1).rounds.map((x) => x.matches.find((m) => m.court === 1)?.group); ok(c1.slice(0, 2).every((g) => g && g !== 'A') && c1.slice(2).every((g) => g === 'A'), c1.join(','));
+});

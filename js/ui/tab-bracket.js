@@ -7,7 +7,7 @@ import { validateScore } from '../core/score.js';
 import { cumulativeStats } from '../core/stats.js';
 import { rankMembers, gradesFromRanking, basisFor } from '../core/ranking.js';
 import { guestRoster, memberStatus, isFemale } from '../core/roster.js';
-import { dayRecord, autoMoves, finalMoves, memberLevels } from '../core/levels.js';
+import { dayRecord, autoMoves, finalMoves, memberLevels, hasGroups, levelOrder, splitAB } from '../core/levels.js';
 import { DEFAULT_CELLS, newSession, pickCurrentSession, applySlotPick, remapRounds, setAttendeeTime, applyExclusions, carryExclusions, toggleExclusion, orientTeams } from '../core/session-ops.js';
 
 // ── 모임(세션) ─────────────────────────────────────
@@ -33,14 +33,30 @@ export function levelsFor(session, state) {
   return memberLevels(state.members, state.sessions.filter((x) => x.id !== session.id), session.date, fallback);
 }
 
-function playersFor(session, state) {
+// AB전 조: 참가자(불참 빼고)를 레벨전 순위로 줄 세워 반씩. 대진이 있으면 정해 둔 조를 지키고,
+// 다시 짤 때(resplit)는 점수·손본 라운드가 없을 때만 새로 나눈다
+function abGroups(session, state, resplit) {
+  const levels = levelsFor(session, state);
+  const before = state.sessions.filter((x) => x.date < session.date && x.id !== session.id);
+  const auto = new Map(rankMembers(state.members, cumulativeStats(before, {}), 'auto').map((r) => [r.memberId, r.autoRank]));
+  const byId = new Map(state.members.map((m) => [m.id, m]));
+  const order = levelOrder(session.attendees.filter((a) => !a.absent).map((a) => {
+    const m = a.memberId ? byId.get(a.memberId) : null;
+    return m ? { id: a.pid, level: levels[m.id], manualRank: m.manualRank, autoRank: auto.get(m.id), name: m.name } : { id: a.pid, level: a.guestGrade || 'B', name: a.guestName };
+  }));
+  const fresh = !session.rounds.length || (resplit && !session.rounds.some(isKept));
+  return splitAB(order, fresh ? {} : session.grades);
+}
+
+function playersFor(session, state, { resplit = false } = {}) {
   const times = timesOf(session);
   const { grades, order } = gradeContext(session, state);
   const levels = session.mode === 'level' ? levelsFor(session, state) : null;
+  const groups = session.mode === 'ab' ? abGroups(session, state, resplit) : null;
   const byId = new Map(state.members.map((m) => [m.id, m]));
   const players = session.attendees.map((a) => {
     const m = a.memberId ? byId.get(a.memberId) : null;
-    const grade = levels && m ? levels[m.id] : session.grades[a.pid] || (m ? grades[m.id] || 'B' : a.guestGrade || 'B');
+    const grade = groups ? groups[a.pid] || 'B' : levels && m ? levels[m.id] : session.grades[a.pid] || (m ? grades[m.id] || 'B' : a.guestGrade || 'B');
     return { pid: a.pid, grade, gender: isFemale(a, m) ? 'F' : 'M', side: a.team, avail: a.absent ? times.map(() => false) : availableRounds(a, times) };
   });
   const rankOrder = [...order.filter((id) => session.attendees.some((a) => a.pid === id)), ...session.attendees.filter((a) => !a.memberId).map((a) => a.pid)];
@@ -48,7 +64,7 @@ function playersFor(session, state) {
 }
 
 function snapshotGrades(session, players) {
-  for (const p of players) if (!session.grades[p.pid]) session.grades[p.pid] = p.grade;
+  for (const p of players) if (session.mode === 'ab' || !session.grades[p.pid]) session.grades[p.pid] = p.grade;
 }
 
 function recomputeRest(session) {
@@ -121,13 +137,16 @@ function meetingBar(s, state, app) {
         '–',
         h('button', { class: 'chip', onclick: async () => { const v = await pickOption({ title: '끝 시각', columns: 6, options: timeOptions(7, 23).map((t) => ({ value: t, label: t })) }); if (v && v !== s.end) changeStructure({ end: v }); } }, s.end)),
       h('div', { class: 'field' }, h('label', {}, '방식'),
-        h('div', { class: 'seg' }, MODES.map(([k, label]) => h('button', { class: (s.mode || 'rotation') === k ? 'on' : '', onclick: () => k !== (s.mode || 'rotation') && changeMode(s, k, state, app, changeStructure) }, label)))),
+        h('div', { class: 'seg' }, MODES.map(([k, label]) => { const on = k === 'level' ? hasGroups(s.mode) : (s.mode || 'rotation') === k; return h('button', { class: on ? 'on' : '', onclick: () => !on && changeMode(s, k, state, app, changeStructure) }, label); }))),
+      hasGroups(s.mode) ? h('div', { class: 'field' }, h('label', {}, '레벨전'),
+        h('div', { class: 'seg' }, LEVEL_MODES.map(([k, label]) => h('button', { class: s.mode === k ? 'on' : '', onclick: () => k !== s.mode && changeMode(s, k, state, app, changeStructure) }, label)))) : null,
       (s.mode || 'rotation') === 'rotation' ? h('div', { class: 'field' }, h('label', {}, '혼복'),
         h('button', { class: 'chip' + (s.mixed ? ' on' : ''), onclick: () => changeStructure({ mixed: !s.mixed }) }, s.mixed ? '혼복 켜짐' : '꺼짐')) : null,
       h('span', { class: 'muted' }, times.length ? `${times.length}라운드 · 30분씩` : '시간을 다시 골라 주세요')));
 }
 
 const MODES = [['rotation', '일반'], ['team', '청백전'], ['level', '레벨전']];
+const LEVEL_MODES = [['level', 'ABC전'], ['ab', 'AB전']];
 const SIDE_LABEL = { blue: '청', white: '백' };
 
 async function changeMode(s, mode, state, app, changeStructure) {
@@ -191,6 +210,7 @@ function attendeePanel(s, state, app, nameOf) {
     lateCount ? h('span', { class: 'tag warn' }, `늦참·조퇴 ${lateCount}명`) : null,
     s.mode === 'team' ? h('span', { class: 'tag side-blue' }, `청 ${s.attendees.filter((a) => a.team === 'blue').length}`) : null,
     s.mode === 'team' ? h('span', { class: 'tag side-white' }, `백 ${s.attendees.filter((a) => a.team === 'white').length}`) : null,
+    s.mode === 'ab' ? abTags(s, state) : null,
     state.hlPid?.[s.id] ? h('button', { class: 'tag hl-off', onclick: () => highlight(s, null, state, app) }, `${nameOf(state.hlPid[s.id])} 표시 끄기 ✕`) : null,
     h('div', { class: 'spacer' }),
     s.mode === 'team' && s.attendees.length ? h('button', { class: 'secondary', onclick: () => autoSplitTeams(s, state, app) }, '팀 자동 나누기') : null,
@@ -214,6 +234,11 @@ function attendeePanel(s, state, app, nameOf) {
   }
   if (s.mode === 'team') grid = teamColumns(s, grid);
   return h('div', { class: 'panel' }, head, grid);
+}
+
+function abTags(s, state) {
+  const g = Object.values(abGroups(s, state, false));
+  return ['A', 'B'].map((L) => h('span', { class: 'tag group' }, `${L}조 ${g.filter((x) => x === L).length}명`));
 }
 
 // 이름을 누르면 대진표에서 그 사람을 표시한다. 표시된 이름을 한 번 더 누르면 메뉴가 뜬다
@@ -382,7 +407,7 @@ function actionBar(s, state, app) {
 }
 
 function runRegenerate(s, state) {
-  const { players, rankOrder } = playersFor(s, state);
+  const { players, rankOrder } = playersFor(s, state, { resplit: true });
   snapshotGrades(s, players);
   const times = timesOf(s);
   // 새 라운드 틀(시각 기준)에 맞춰 정리한 뒤 다시 짠다. 오늘 모임이면 이미 치렀거나 치르는 중인 라운드는 그대로
@@ -516,7 +541,7 @@ function courtView(s, r, ri, m, issues, state, app, nameOf) {
     m.started = true; await save(s, app);
   };
   return h('div', { class: 'court' + stage, onclick: askStart },
-    h('div', { class: 'court-head' }, `${m.court}코트`, win ? h('span', { class: 'tag stage done' }, '끝') : m.started ? h('span', { class: 'tag stage live' }, '진행 중') : null, m.group && s.mode === 'level' ? h('span', { class: 'tag group' }, `${m.group}조`) : null,
+    h('div', { class: 'court-head' }, `${m.court}코트`, win ? h('span', { class: 'tag stage done' }, '끝') : m.started ? h('span', { class: 'tag stage live' }, '진행 중') : null, m.group && hasGroups(s.mode) ? h('span', { class: 'tag group' }, `${m.group}조`) : null,
       blocks.map((l) => h('span', { class: 'tag bad' }, l)), labels.map((l) => h('span', { class: 'tag warn' }, l)),
       h('div', { class: 'spacer' }),
       h('button', { class: 'ghost small', onclick: () => editExclusions(s, r, ri, state, app, nameOf, m) }, '제외')),

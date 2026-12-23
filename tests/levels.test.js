@@ -1,5 +1,5 @@
 import { test, eq } from './harness.js';
-import { dayRecord, autoMoves, finalMoves, memberLevels } from '../js/core/levels.js';
+import { dayRecord, autoMoves, finalMoves, memberLevels, levelOrder, splitAB } from '../js/core/levels.js';
 
 const M = (a, b, sa, sb, group) => ({ a, b, score: sa == null ? null : { a: sa, b: sb }, group });
 const att = (ids) => ids.map((id) => ({ pid: id, memberId: id }));
@@ -51,3 +51,11 @@ test('두 번 연속 반영', () => {
   // 12-26엔 a가 A조라 B조 결과에 a가 없음 → b·c·d 중 승급·강등
   const lv2 = memberLevels(members, [L1, L2], '2027-01-02'); eq(lv2.a, 'A'); eq(lv2.d, 'C');
 });
+
+// 레벨전 순위와 AB전 나누기
+test('레벨전 순위: 레벨 A→B→C, 같은 레벨은 수기순위 높은 사람부터, 수기순위 없으면 자동순위', () => eq(levelOrder([
+  { id: 'c1', level: 'C', manualRank: 1 }, { id: 'b5', level: 'B', manualRank: 5 }, { id: 'bx', level: 'B', autoRank: 2 }, { id: 'by', level: 'B', autoRank: 1 }, { id: 'b2', level: 'B', manualRank: 2 }, { id: 'a9', level: 'A', manualRank: 9 }]),
+  ['a9', 'b2', 'b5', 'by', 'bx', 'c1']));
+test('AB전 나누기: 위 절반 A조, 홀수면 A조가 1명 많음', () => eq(splitAB(['p1', 'p2', 'p3', 'p4', 'p5']), { p1: 'A', p2: 'A', p3: 'A', p4: 'B', p5: 'B' }));
+test('AB전 나누기: 정해진 조는 지키고 새로 온 사람만 순위로 끼워 넣음', () => eq(splitAB(['n1', 'p1', 'p2', 'n2', 'p3', 'p4', 'n3'], { p1: 'A', p2: 'A', p3: 'B', p4: 'B' }), { n1: 'A', p1: 'A', p2: 'A', n2: 'B', p3: 'B', p4: 'B', n3: 'B' }));
+test('AB전 결과는 승급·강등에 영향 없음', () => eq(memberLevels(members, [{ ...L1, mode: 'ab' }], '2026-12-26'), { a: 'B', b: 'B', c: 'B', d: 'B' }));
