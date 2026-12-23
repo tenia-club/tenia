@@ -140,3 +140,4 @@ test('삭제: 지운 뒤 새로 맞추기 시작한 기기에도 나타나지 �
   const { cloud, A } = await pair(plus()); await A.store.deleteMember('m9'); await wait(); const C = await makeDevice(cloud); await C.store.sync.join(C.net.remote, never, async () => true); await wait(); eq(await names(C), P.slice().sort().join(''));
 });
 test('삭제: 기록 있는 회원 구분', () => { eq([hasRecord({ id: 'm0' }, [day()]), hasRecord({ id: 'm9' }, [day()]), hasRecord({ id: 'm9', prepay: [{ date: 'd', amount: 1 }] }, []), hasRecord({ id: 'm9', prepay: [] }, [])], [true, false, true, false]); });
+test('백업: 회원에 이은 이메일도 파일에 들어가지 않음', async () => { const { A } = await pair(); await A.store.putMember({ id: 'mail1', name: '홍길동', email: 'a@b.com' }); const t = await A.store.exportBackup(); ok(t.includes('홍길동') && !t.includes('a@b.com')); });

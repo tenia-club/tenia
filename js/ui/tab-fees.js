@@ -16,7 +16,7 @@ export function render(root, state, app) {
   const byId = new Map(state.members.map((m) => [m.id, m]));
 
   root.append(h('div', { class: 'row', style: { marginBottom: '16px' } },
-    h('div', { class: 'seg' }, KINDS.map(([k, label]) => h('button', { class: k === kind ? 'on' : '', onclick: () => { state.feeKind = k; state.feePeriod = null; app.rerender(); } }, label))),
+    h('div', { class: 'seg' }, KINDS.map(([k, label]) => h('button', { class: k === kind ? 'on' : '', 'data-ok': true, onclick: () => { state.feeKind = k; state.feePeriod = null; app.rerender(); } }, label))),
     h('div', { class: 'spacer' }),
     h('span', { class: 'muted' }, `패당 ${won(FEES.loss)} · 0패 추가 ${won(FEES.love - FEES.loss)} · 댓글지각 ${won(FEES.commentLate)} · 정모지각 ${won(FEES.meetingLate)} · 불참 ${won(FEES.noShow)}`)));
 
@@ -34,14 +34,14 @@ export function render(root, state, app) {
     const shown = periods.filter((p) => p.period > from || p.period === sel.period);
     const others = periods.length > shown.length;
     root.append(h('div', { class: 'row', style: { marginBottom: '12px' } },
-      ...shown.map((p) => h('button', { class: 'chip' + (p.period === sel.period ? ' on' : ''), onclick: () => { state.feePeriod = p.period; app.rerender(); } }, ...chipText(p))),
-      others ? h('button', { class: 'chip date-more', onclick: async () => {
+      ...shown.map((p) => h('button', { class: 'chip' + (p.period === sel.period ? ' on' : ''), 'data-ok': true, onclick: () => { state.feePeriod = p.period; app.rerender(); } }, ...chipText(p))),
+      others ? h('button', { class: 'chip date-more', 'data-ok': true, onclick: async () => {
         const v = await pickOption({ title: '날짜 고르기', columns: 4, options: [...periods].reverse().map((p) => ({ value: p.period, label: periodLabel(p.period, kind), primary: p.period === sel.period })) });
         if (v) { state.feePeriod = v; app.rerender(); }
       } }, '📅 다른 날짜 ▾') : null));
   }
   else root.append(h('div', { class: 'row', style: { marginBottom: '12px' } }, periods.map((p) =>
-    h('button', { class: 'chip' + (p.period === sel.period ? ' on' : ''), onclick: () => { state.feePeriod = p.period; app.rerender(); } },
+    h('button', { class: 'chip' + (p.period === sel.period ? ' on' : ''), 'data-ok': true, onclick: () => { state.feePeriod = p.period; app.rerender(); } },
       ...chipText(p)))));
   root.append(prepayPanel(sessions, state, app, kind === 'day' ? sel.period : todayISO()));
 
@@ -100,7 +100,7 @@ export function render(root, state, app) {
   const sum = (f) => people.reduce((n, x) => n + x[f], 0);
   root.append(h('div', { class: 'panel' },
     h('div', { class: 'panel-head' }, h('h2', {}, `${periodLabel(sel.period, kind)} 게임비 · 합계 ${won(sel.total)}`), sel.unpaid ? h('span', { class: 'tag bad big' }, `미납 ${won(sel.unpaid)}`) : sel.total ? h('span', { class: 'tag ok big' }, '모두 납부') : null,
-      daySession ? h('span', { class: 'muted' }, '지각비·불참 칸을 누르면 넣고 뺄 수 있어요') : null,
+      daySession ? h('span', { class: 'muted edit-hint' }, '지각비·불참 칸을 누르면 넣고 뺄 수 있어요') : null,
       h('div', { class: 'spacer' }),
       daySession?.rounds.length ? h('button', { class: 'secondary kakao-img', onclick: () => sendBracketImage(daySession, state) }, '대진표 이미지 카톡 보내기') : null,
       sel.total ? h('button', { class: 'primary kakao', onclick: () => sendText(feeMessage(periodLabel(sel.period, kind), people, nameOf)) }, '카톡 일괄 보내기') : null),
@@ -153,7 +153,7 @@ function prepayPanel(sessions, state, app, date) {
   const withPrepay = state.members.filter((m) => (m.prepay || []).length).sort((a, b) => a.name.localeCompare(b.name, 'ko'));
   return h('div', { class: 'panel prepay-panel' },
     h('div', { class: 'panel-head' }, h('h2', {}, '선납'),
-      h('span', { class: 'muted' }, '잔액 = 선납 − 게임비. 마이너스면 그만큼 더 내야 해요. 이름을 누르면 내역을 보거나 지울 수 있어요'),
+      h('span', { class: 'muted edit-hint' }, '잔액 = 선납 − 게임비. 마이너스면 그만큼 더 내야 해요. 이름을 누르면 내역을 보거나 지울 수 있어요'),
       h('div', { class: 'spacer' }),
       h('button', { class: 'primary', onclick: () => addPrepay(state, app, date) }, '+ 선납 넣기')),
     withPrepay.length ? h('div', { class: 'row' }, withPrepay.map((m) => h('button', { class: 'chip pp-chip' + (bal[m.id] < 0 ? ' neg' : bal[m.id] ? '' : ' empty'), onclick: () => editPrepay(m, app) },

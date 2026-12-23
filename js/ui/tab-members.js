@@ -1,7 +1,7 @@
-// 탭 1 · 회원명단·순위 (4자리 암호)
+// 탭 1 · 회원명단 · 순위(4자리 암호)
 import { h, pct, uid, dateLabel } from './util.js';
 import { guestRoster, hasRecord, memberStatus, STATUS_LABEL } from '../core/roster.js';
-import { pickOption, confirmDialog, promptText, toast } from './picker.js';
+import { pickName, pickOption, confirmDialog, promptText, toast } from './picker.js';
 import { hashPin, hashLogoPin, logoZoneAt } from '../core/pin.js';
 import { cumulativeStats } from '../core/stats.js';
 import { rankMembers, gradesFromRanking } from '../core/ranking.js';
@@ -10,10 +10,11 @@ import { levelOrder } from '../core/levels.js';
 import { todayISO } from '../core/time.js';
 import { mergeBackup } from '../core/merge.js';
 import { cloud } from '../cloud.js';
+import { makeKey } from '../mirror.js';
 import { rowsToMembers, parseDelimited, readTableFile, mergeMembers } from '../core/import.js';
 
 export async function render(root, state, app) {
-  if (!state.unlocked) return renderPin(root, state, app);
+  if (state.viewer) return renderList(root, state, app); // 보기 전용에는 순위와 설정이 없다
   state.membersView = state.membersView || 'list';
   root.append(
     h('div', { class: 'row', style: { marginBottom: '16px' } },
@@ -21,8 +22,9 @@ export async function render(root, state, app) {
         h('button', { class: state.membersView === 'list' ? 'on' : '', onclick: () => { state.membersView = 'list'; app.rerender(); } }, '회원명단'),
         h('button', { class: state.membersView === 'rank' ? 'on' : '', onclick: () => { state.membersView = 'rank'; app.rerender(); } }, '순위')),
       h('div', { class: 'spacer' }),
-      h('button', { class: 'ghost', onclick: () => { state.unlocked = false; app.rerender(); } }, '🔒 잠그기')));
+      state.membersView === 'rank' && state.unlocked ? h('button', { class: 'ghost', onclick: () => { state.unlocked = false; app.rerender(); } }, '🔒 잠그기') : null));
   if (state.membersView === 'list') renderList(root, state, app);
+  else if (!state.unlocked) return renderPin(root, state, app); // 순위만 암호로 잠근다
   else renderRank(root, state, app);
   renderSettings(root, state, app);
 }
@@ -86,9 +88,9 @@ async function renderPin(root, state, app) {
     const logo = kind === 'logo';
     const title = mode === 'enter' ? (logo ? '로고 암호' : '암호 4자리')
       : mode === 'new' ? (logo ? '로고에서 4곳을 차례로 눌러 새 암호를 정해 주세요' : '새 암호 4자리를 정해 주세요') : '한 번 더 똑같이 눌러 주세요';
-    const sub = mode === 'enter' ? (logo ? '정해 둔 부위 4곳을 차례로 누르세요' : '회원명단과 순위는 암호로 잠겨 있어요')
+    const sub = mode === 'enter' ? (logo ? '정해 둔 부위 4곳을 차례로 누르세요' : '순위는 암호로 잠겨 있어요')
       : mode === 'again' ? '처음과 같은 순서로 눌러요'
-      : logo ? '누르는 곳: 테니아 · 클럽 · 얼굴 · 라켓헤드 · 오른쪽다리 · 배경쪽 목도리 · 꼬리 (같은 곳을 또 눌러도 돼요)' : '이 탭을 열 때마다 입력해요';
+      : logo ? '누르는 곳: 테니아 · 클럽 · 얼굴 · 라켓헤드 · 오른쪽다리 · 배경쪽 목도리 · 꼬리 (같은 곳을 또 눌러도 돼요)' : '순위를 열 때마다 입력해요';
     box.classList.toggle('logo', logo);
     box.replaceChildren(...[
       mode === 'new' ? h('div', { class: 'seg', style: { marginBottom: '12px' } },
@@ -119,11 +121,11 @@ function renderList(root, state, app) {
       h('thead', {}, h('tr', {}, h('th', {}, '이름'), h('th', {}, '출생연도'), h('th', {}, '연락처'), h('th', {}, '레벨'), h('th', {}, '상태'), h('th', {}, ''))),
       h('tbody', {}, members.map((m) => { const st = memberStatus(m); return h('tr', { class: st === 'left' ? 'dim' : '' },
         h('td', { class: st === 'paused' ? 'name-paused' : null }, h('b', {}, m.name)),
-        h('td', {}, h('button', { class: 'chip' + (m.birthYear ? '' : ' on'), onclick: () => editBirth(m, app) }, m.birthYear ? String(m.birthYear) : '입력')),
+        h('td', {}, h('button', { class: 'chip' + (m.birthYear ? '' : ' on'), onclick: () => editBirth(m, app) }, m.birthYear ? String(m.birthYear) : state.viewer ? '-' : '입력')),
         h('td', {}, contactCell(m)),
         h('td', {}, h('span', { class: 'tag group' }, levels[m.id] || 'B'), m.levelBase ? h('small', { class: 'muted' }, ' 직접') : null),
         h('td', {}, h('span', { class: 'tag status-' + st }, STATUS_LABEL[st])),
-        h('td', { class: 'num' }, h('button', { class: 'chip', onclick: () => editMember(m, state, app) }, '수정'))); })))),
+        h('td', { class: 'num' }, h('button', { class: 'chip edit-hint', onclick: () => editMember(m, state, app) }, '수정'))); })))),
   h('div', { class: 'panel' },
     h('div', { class: 'panel-head' }, h('h2', {}, `게스트 · ${guests.length}명`), h('span', { class: 'muted' }, '대진표의 오늘 참가자에 게스트를 넣으면 여기에 자동으로 올라와요')),
     guests.length === 0 ? h('p', { class: 'empty' }, '아직 다녀간 게스트가 없어요') :
@@ -312,18 +314,19 @@ function renderSettings(root, state, app) {
   } });
   const allowedBox = h('div', {});
   const { joined } = state.store.sync;
-  const cloudBox = h('div', {});
-  drawAllowed(allowedBox, state);
-  watchCloud(cloudBox, allowedBox, state, app);
+  const cloudBox = h('div', {}), viewBox = h('div', {});
+  drawAllowed(allowedBox, state, app);
+  watchCloud(cloudBox, allowedBox, viewBox, state, app);
   root.append(h('div', { class: 'panel' },
     h('div', { class: 'panel-head' }, h('h2', {}, '설정')),
     h('div', { class: 'row' },
-      h('button', { class: 'secondary', onclick: () => changePin(state, app) }, '암호 바꾸기'),
+      // 암호를 모르는 사람이 바꾸지 못하게 순위를 연 뒤에만 보인다
+      state.membersView === 'rank' ? h('button', { class: 'secondary', onclick: () => changePin(state, app) }, '암호 바꾸기') : null,
       h('button', { class: 'secondary', onclick: () => exportBackup(state) }, '백업 내보내기'),
       // 자동으로 맞추는 기기에서는 숨긴다(오래된 파일을 합치면 모든 기기에 퍼진다)
       joined ? null : [h('button', { class: 'secondary', onclick: () => mergeInput.click() }, '합치기'), mergeInput],
       h('button', { class: 'secondary', onclick: () => file.click() }, '백업 불러오기'), file),
-    cloudBox, allowedBox,
+    cloudBox, allowedBox, viewBox,
     h('p', { class: 'muted' }, '다른 기기와는 위의 "구글 로그인"으로 자동으로 맞춰요. "백업 내보내기"는 만약을 위해 가끔 저장해 두는 용도예요. 파일에 회원 연락처가 모두 들어 있고 암호가 없으니 다른 분께 보내지 마세요.'),
     h('p', { class: 'muted' }, joined ? '"백업 불러오기"는 기록이 잘못됐을 때만 쓰세요. 이 기기의 기록을 지우고 파일 내용으로 바꿔요.' : '"합치기"는 지금 기록에 더하고, "백업 불러오기"는 지금 기록을 지우고 바꿔요.')));
 }
@@ -395,9 +398,9 @@ async function exportBackup(state) {
 
 // 구글 로그인 칸. 화면이 바뀌어 칸이 사라지면 지켜보기를 멈춘다
 let stopCloudWatch = null;
-function watchCloud(box, allowedBox, state, app) {
+function watchCloud(box, allowedBox, viewBox, state, app) {
   stopCloudWatch?.();
-  const draw = () => drawCloud(box, state, app);
+  const draw = () => { drawCloud(box, state, app); drawView(viewBox, state); };
   draw();
   const stopSync = state.store.sync.subscribe(draw);
   const onLogin = async () => {
@@ -405,10 +408,11 @@ function watchCloud(box, allowedBox, state, app) {
     if (cloud.status === 'ok') await state.store.setSetting('allowedEmails', cloud.allowed);
     else if (cloud.status === 'out' || cloud.status === 'denied') await state.store.setSetting('allowedEmails', []);
     else return;
-    await drawAllowed(allowedBox, state);
+    await drawAllowed(allowedBox, state, app);
   };
   const stopLogin = cloud.subscribe(onLogin);
-  stopCloudWatch = () => { stopSync(); stopLogin(); };
+  const stopView = state.mirror?.subscribe(draw);
+  stopCloudWatch = () => { stopSync(); stopLogin(); stopView?.(); };
   // 이미 로그인이 끝난 뒤 이 화면을 열면 알림이 오지 않으므로 직접 새로 받는다
   if (cloud.status === 'ok') cloud.refreshAllowed(); else cloud.start();
 }
@@ -421,7 +425,7 @@ function drawCloud(box, state, app) {
   const out = () => cloud.signOut().catch(() => toast('로그아웃하지 못했어요. 다시 해 주세요'));
   const [text, ...buttons] = {
     idle: ['준비하고 있어요…'], loading: ['준비하고 있어요…'],
-    out: ['함께 쓰는 분은 구글 계정으로 로그인해 주세요.', btn('구글로 로그인', googleLogin, 'primary')],
+    out: ['운영자는 구글 계정으로 로그인해 주세요.', btn('구글로 로그인', googleLogin, 'primary')],
     checking: [`${cloud.email} 확인하고 있어요…`],
     ok: sync.joined ? [`${cloud.email} · ${syncText}`, btn('로그아웃', out)]
       : [`${cloud.email} 로그인됨. 아직 다른 기기와 맞추지 않아요.`, btn('자동 맞추기 시작', () => startSync(state), 'primary'), btn('로그아웃', out)],
@@ -429,6 +433,29 @@ function drawCloud(box, state, app) {
     offline: ['인터넷에 연결되지 않았어요. 앱은 그대로 쓸 수 있고, 맞추던 기기는 연결되면 저절로 올라가요.', btn('다시 시도', () => cloud.retry())],
   }[cloud.status];
   box.replaceChildren(h('div', { class: 'row share-row' }, h('b', {}, '구글 로그인'), h('span', { class: 'cloud-text' }, text), buttons));
+}
+
+// 보기 전용 링크: 회원들에게 보내는 주소. 새 링크로 바꾸면 옛 링크는 열리지 않는다
+function drawView(box, state) {
+  const { mirror } = state;
+  if (!mirror || !state.store.sync.joined || cloud.status !== 'ok') { box.replaceChildren(); return; }
+  const btn = (text, onclick, cls = 'secondary') => h('button', { class: cls, onclick }, text);
+  const change = async (key, done) => {
+    try { await mirror.change(key); toast(done, 5000); }
+    catch (e) { console.warn('view key', e); toast(`바꾸지 못했어요. 인터넷을 확인하고 다시 해 주세요 (${e.code || e.message})`, 6000); }
+  };
+  const make = async () => { if (await confirmDialog('보기 전용 링크를 만들까요?\n\n링크를 가진 사람은 누구나 회원명단(연락처·출생연도 포함), 대진표, 점수, 게임비, 궁합을 볼 수 있어요. 고칠 수는 없고, 순위 화면은 나오지 않아요.', '만들기')) change(makeKey(), '만들었어요. "링크 복사"를 눌러 단톡방에 붙여 넣으세요'); };
+  const renew = async () => { if (await confirmDialog('새 링크로 바꿀까요?\n\n지금 링크로는 아무도 못 보게 돼요. 바꾼 뒤 새 링크를 단톡방에 다시 올려 주세요.', '바꾸기')) change(makeKey(), '새 링크로 바꿨어요. "링크 복사"를 눌러 다시 보내 주세요'); };
+  const off = async () => { if (await confirmDialog('보기 전용 링크를 끌까요? 지금 링크로는 아무도 못 보게 돼요.', '끄기')) change(null, '보기 전용 링크를 껐어요'); };
+  box.replaceChildren(h('div', { class: 'row share-row' }, h('b', {}, '보기 전용 링크'),
+    h('span', { class: 'cloud-text' }, mirror.status === 'error' ? '아직 열 수 없어요. Firebase 규칙을 확인해 주세요' : mirror.key ? '회원들이 보기만 할 수 있는 링크가 켜져 있어요' : '회원들이 로그인 없이 보기만 하는 주소를 만들어요'),
+    mirror.key ? [btn('링크 복사', () => copyLink(mirror.key), 'primary'), btn('새 링크로 바꾸기', renew), btn('링크 끄기', off, 'ghost')] : mirror.status === 'error' ? null : btn('보기 전용 링크 만들기', make)));
+}
+
+async function copyLink(key) {
+  const url = `${location.origin}${location.pathname}#view=${key}`;
+  try { await navigator.clipboard.writeText(url); toast('링크를 복사했어요. 단톡방에 붙여 넣으세요', 4000); }
+  catch { await promptText({ title: '이 주소를 길게 눌러 복사하세요', value: url }); }
 }
 
 // 이 기기에서 자동 맞추기를 처음 시작한다
@@ -461,10 +488,26 @@ async function googleLogin() {
   }
 }
 
-// 함께 쓰는 분: Firebase 허락 명단. 여기서는 보기만 하고, 더하거나 빼는 건 관리하는 분이 Firebase에서 한다
-async function drawAllowed(box, state) {
+// 운영자: Firebase 허락 명단. 더하거나 빼는 건 관리하는 분이 Firebase에서 하고, 여기서는 누구의 주소인지만 잇는다
+// 이름은 회원 정보(email)에 두어 허락된 기기끼리만 맞춰진다(공개 저장소에는 안 들어감)
+async function drawAllowed(box, state, app) {
   const list = (await state.store.getSetting('allowedEmails')) || [];
+  const owner = (x) => state.members.find((m) => m.email === x);
   box.replaceChildren(...(list.length ? [
-    h('div', { class: 'row share-row' }, h('b', {}, '함께 쓰는 분'), list.map((x) => h('span', { class: 'tag allowed-tag' }, x))),
-    h('p', { class: 'muted' }, '이분들만 구글로 로그인해서 회원·대진·점수를 함께 보고 고칠 수 있어요. 더하거나 빼는 건 관리하는 분이 Firebase에서 해요.')] : []));
+    h('div', { class: 'row share-row' }, h('b', {}, '운영자'), list.map((x) => h('button', { class: 'tag allowed-tag', onclick: () => nameEmail(x, state, app) },
+      h('b', {}, owner(x)?.name || '+ 이름'), ' ' + x))),
+    h('p', { class: 'muted' }, '이분들만 구글로 로그인해서 회원·대진·점수를 함께 보고 고칠 수 있어요. 주소를 누르면 누구인지 고를 수 있어요. 더하거나 빼는 건 관리하는 분이 Firebase에서 해요.')] : []));
+}
+
+async function nameEmail(email, state, app) {
+  const cur = state.members.filter((m) => m.email === email);
+  const people = state.members.filter((m) => m.active !== false).sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+  const v = await pickName({ title: `${email} · 누구인가요?`, groups: [{ label: '회원', items: people.map((m) => ({ pid: m.id, name: m.name, note: m.email === email ? '지금' : '' })) }],
+    extra: cur.length ? [{ label: '이름 빼기', value: '__clear' }] : [] });
+  if (!v) return;
+  app.keepScroll = true;
+  for (const m of cur) if (m.id !== v) { const { email: _, ...rest } = m; await app.saveMember(rest); }
+  const next = state.members.find((m) => m.id === v);
+  if (next) await app.saveMember({ ...next, email });
+  app.rerender();
 }

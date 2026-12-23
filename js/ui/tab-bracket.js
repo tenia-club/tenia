@@ -93,7 +93,7 @@ export async function render(root, state, app) {
   nameOf.el = (pid) => { const e = nameView(pid); if (hl && pid === hl) e.classList.add('hl'); return e; };
   root.append(meetingBar(s, state, app), attendeePanel(s, state, app, nameOf), actionBar(s, state, app));
   if (!s.rounds.length) {
-    root.append(h('p', { class: 'empty' }, s.attendees.length < 4 ? '오늘 참가자를 4명 이상 넣으면 대진을 만들 수 있어요' : '"자동 대진" 또는 "빈 대진표(수동)"를 눌러 시작하세요'));
+    root.append(h('p', { class: 'empty' }, state.viewer ? '아직 대진표가 없어요' : s.attendees.length < 4 ? '오늘 참가자를 4명 이상 넣으면 대진을 만들 수 있어요' : '"자동 대진" 또는 "빈 대진표(수동)"를 눌러 시작하세요'));
     return;
   }
   const times = timesOf(s);
@@ -129,7 +129,7 @@ function meetingBar(s, state, app) {
   return h('div', { class: 'panel' },
     h('div', { class: 'meeting-bar' },
       h('div', { class: 'field' }, h('label', {}, '날짜'),
-        h('button', { class: 'chip on', onclick: () => chooseSession(s, state, app) }, dateLabel(s.date) + ' ▾')),
+        h('button', { class: 'chip on', 'data-ok': true, onclick: () => chooseSession(s, state, app) }, dateLabel(s.date) + ' ▾')),
       h('div', { class: 'field' }, h('label', {}, '코트'),
         h('div', { class: 'seg' }, [1, 2, 3, 4, 5, 6].map((n) => h('button', { class: s.courts === n ? 'on' : '', onclick: () => n !== s.courts && changeStructure({ courts: n }) }, n)))),
       h('div', { class: 'field' }, h('label', {}, '시간'),
@@ -187,7 +187,7 @@ async function chooseSession(s, state, app) {
   const sat = nextSaturday(new Date());
   const upcoming = [0, 7, 14, 21].map((d) => { const x = new Date(sat + 'T12:00'); x.setDate(x.getDate() + d); return x.toISOString().slice(0, 10); });
   const options = [
-    ...upcoming.filter((d) => !state.sessions.some((x) => x.date === d)).map((d) => ({ value: 'new:' + d, label: '새 모임 ' + dateLabel(d) })),
+    ...(state.viewer ? [] : upcoming).filter((d) => !state.sessions.some((x) => x.date === d)).map((d) => ({ value: 'new:' + d, label: '새 모임 ' + dateLabel(d) })),
     ...state.sessions.map((x) => ({ value: 'open:' + x.id, label: dateLabel(x.date) + (x.id === s.id ? ' (지금)' : ''), primary: x.id === s.id })),
   ];
   const v = await pickOption({ title: '모임 고르기', columns: 3, options });
@@ -211,11 +211,11 @@ function attendeePanel(s, state, app, nameOf) {
     s.mode === 'team' ? h('span', { class: 'tag side-blue' }, `청 ${s.attendees.filter((a) => a.team === 'blue').length}`) : null,
     s.mode === 'team' ? h('span', { class: 'tag side-white' }, `백 ${s.attendees.filter((a) => a.team === 'white').length}`) : null,
     s.mode === 'ab' ? abTags(s, state) : null,
-    state.hlPid?.[s.id] ? h('button', { class: 'tag hl-off', onclick: () => highlight(s, null, state, app) }, `${nameOf(state.hlPid[s.id])} 표시 끄기 ✕`) : null,
+    state.hlPid?.[s.id] ? h('button', { class: 'tag hl-off', 'data-ok': true, onclick: () => highlight(s, null, state, app) }, `${nameOf(state.hlPid[s.id])} 표시 끄기 ✕`) : null,
     h('div', { class: 'spacer' }),
     s.mode === 'team' && s.attendees.length ? h('button', { class: 'secondary', onclick: () => autoSplitTeams(s, state, app) }, '팀 자동 나누기') : null,
     open ? h('button', { class: 'ghost', onclick: () => { s.cellCount = cells + 5; save(s, app); } }, '+5칸') : null,
-    h('button', { class: 'secondary', onclick: toggle }, open ? '접기 ▴' : '펼치기 ▾'));
+    h('button', { class: 'secondary', 'data-ok': true, onclick: toggle }, open ? '접기 ▴' : '펼치기 ▾'));
   if (!open) return h('div', { class: 'panel' }, head);
   let grid = h('div', { class: 'attendee-grid' });
   const rec = dayRecord(s);
@@ -225,7 +225,7 @@ function attendeePanel(s, state, app, nameOf) {
     if (a) {
       const note = a.arrive ? `늦참 ${a.arrive}~` : a.leave ? `~${a.leave} 조퇴` : '';
       const note2 = a.arrive && a.leave ? ` · ~${a.leave} 조퇴` : '';
-      grid.append(h('button', { class: 'att-cell filled' + (a.absent ? ' absent' : ''), onclick: () => (state.hlPid?.[s.id] === a.pid ? attendeeMenu(s, a, state, app, nameOf) : highlight(s, a.pid, state, app, nameOf)) },
+      grid.append(h('button', { class: 'att-cell filled' + (a.absent ? ' absent' : ''), 'data-ok': true, onclick: () => (state.viewer ? highlight(s, state.hlPid?.[s.id] === a.pid ? null : a.pid, state, app, nameOf) : state.hlPid?.[s.id] === a.pid ? attendeeMenu(s, a, state, app, nameOf) : highlight(s, a.pid, state, app, nameOf)) },
         h('span', { class: 'att-lines' },
           h('span', { class: 'ln' }, a.absent ? h('span', { class: 'late-mark' }, '불참') : null, lateMark(s, a.pid), s.mode === 'team' && a.team ? h('span', { class: 'side side-' + a.team }, SIDE_LABEL[a.team]) : null, nameOf.el(a.pid)),
           note ? h('span', { class: 'note ln' }, note + note2) : null, recLine(a.pid)),
@@ -243,9 +243,10 @@ function abTags(s, state) {
 
 // 이름을 누르면 대진표에서 그 사람을 표시한다. 표시된 이름을 한 번 더 누르면 메뉴가 뜬다
 function highlight(s, pid, state, app, nameOf) {
-  if (pid && !s.rounds.length) return attendeeMenu(s, s.attendees.find((a) => a.pid === pid), state, app, nameOf);
+  if (state.viewer) { if (!s.rounds.length) return; }
+  else if (pid && !s.rounds.length) return attendeeMenu(s, s.attendees.find((a) => a.pid === pid), state, app, nameOf);
   state.hlPid = { ...(state.hlPid || {}), [s.id]: pid };
-  if (pid) toast(`${nameOf(pid)} 표시 · 한 번 더 누르면 메뉴`);
+  if (pid) toast(state.viewer ? `${nameOf(pid)} 표시 · 한 번 더 누르면 꺼져요` : `${nameOf(pid)} 표시 · 한 번 더 누르면 메뉴`);
   app.keepScroll = true;
   app.rerender();
 }
@@ -399,10 +400,10 @@ function actionBar(s, state, app) {
       !s.rounds.length ? h('button', { class: 'primary', disabled: !enough, onclick: () => autoGenerate(s, state, app) }, '자동 대진') :
         h('button', { class: 'primary', onclick: () => reshuffle(s, state, app) }, '다시 섞기'),
       !s.rounds.length ? h('button', { class: 'secondary', disabled: !enough, onclick: () => blankBracket(s, state, app) }, '빈 대진표(수동)') : null,
-      s.rounds.length ? h('button', { class: 'secondary', onclick: () => shareImage(s, state) }, '이미지 공유') : null,
+      s.rounds.length ? h('button', { class: 'secondary', 'data-ok': true, onclick: () => shareImage(s, state) }, '이미지 공유') : null,
       h('div', { class: 'spacer' }),
       s.rounds.length && !scored ? h('button', { class: 'ghost danger', onclick: async () => { if (await confirmDialog('대진을 모두 지울까요?', '지우기')) { s.rounds = []; s.warnings = []; await save(s, app); } } }, '대진 지우기') : null),
-    s.rounds.length ? h('p', { class: 'muted', style: { margin: '10px 0 0' } }, '이름을 누르면 바꾸거나 맞바꿀 수 있어요. 손보거나 점수가 들어간 라운드는 "다시 섞기"를 해도 그대로예요.') : null,
+    s.rounds.length ? h('p', { class: 'muted edit-hint', style: { margin: '10px 0 0' } }, '이름을 누르면 바꾸거나 맞바꿀 수 있어요. 손보거나 점수가 들어간 라운드는 "다시 섞기"를 해도 그대로예요.') : null,
     s.warnings?.length ? h('ul', { class: 'warnings' }, s.warnings.map((w) => h('li', {}, w.message))) : null);
 }
 
@@ -635,7 +636,7 @@ function levelPanel(s, state, app, nameOf) {
       h('span', { class: 'lv-who' }, h('b', {}, pid ? nameOf(pid) : '없음'), h('small', {}, (pid ? (recText(pid) || '경기 없음') + ' · ' : '') + (manual ? '수기' : '자동'))));
   };
   return h('div', { class: 'panel level-moves' },
-    h('div', { class: 'panel-head' }, h('h2', {}, '승급 · 강등'), h('span', { class: 'muted' }, '다음 레벨전부터 자동으로 반영돼요. 눌러서 직접 바꿀 수 있어요')),
+    h('div', { class: 'panel-head' }, h('h2', {}, '승급 · 강등'), h('span', { class: 'muted edit-hint' }, '다음 레벨전부터 자동으로 반영돼요. 눌러서 직접 바꿀 수 있어요')),
     h('div', { class: 'lv-grid' }, ...LV.map((L, i) => h('div', { class: 'lv-col' },
       h('div', { class: 'lv-court' }, h('b', {}, `${i + 1}코트`), h('span', { class: 'tag group' }, `${L}조`)), cell(L, 'up'), cell(L, 'down')))),
     h('p', { class: 'muted small' }, '최다승은 한 레벨 위로, 최다패는 한 레벨 아래로. 같으면 승점(딴 게임 − 잃은 게임), 그래도 같으면 승급은 나이 많은 사람·강등은 나이 어린 사람(회원명단의 출생연도). 게스트는 대상이 아니에요.'));

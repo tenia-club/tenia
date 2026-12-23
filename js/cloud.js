@@ -18,19 +18,49 @@ export async function loadFirebase() {
   };
 }
 
+// 보기 전용 링크로 들어온 화면은 로그인 없이 사본만 듣는다
+export async function loadViewRemote() {
+  const [a, f] = await Promise.all(['app', 'firestore'].map((n) => import(`${SDK}firebase-${n}.js`)));
+  return viewRemote(f, f.getFirestore(a.initializeApp(firebaseConfig)));
+}
+
+const readDoc = (d) => ({ id: d.id, pieces: d.data().v || {}, pending: d.metadata.hasPendingWrites });
+// 서버에서 확인된 내용만 넘긴다(끊겨 있을 때의 임시 내용은 건너뜀)
+const listenTo = (f, col, cb, fail) => f.onSnapshot(col, { includeMetadataChanges: true }, (snap) => { if (!snap.metadata.fromCache) cb(snap.docs.map(readDoc)); }, fail);
+const writeTo = (f, col, id, d) => f.setDoc(f.doc(col, id), { v: Object.fromEntries(Object.entries(d).map(([k, v]) => [k, v === null ? f.deleteField() : v])) }, { merge: true });
+
+// 보기 전용 사본: view/{열쇠}/members·sessions. 지금 열쇠는 club/view에 있고 허락된 분만 읽고 바꾼다
+export function viewRemote(f, db) {
+  const col = (key, kind) => f.collection(db, 'view', key, kind);
+  const now = f.doc(db, 'club', 'view');
+  return {
+    watchKey(cb, fail) {
+      let last; // 같은 열쇠를 두 번 알리지 않는다
+      return f.onSnapshot(now, { includeMetadataChanges: true }, (d) => {
+        if (d.metadata.fromCache || d.metadata.hasPendingWrites) return;
+        const key = d.data()?.key || null;
+        if (key !== last) { last = key; cb(key); }
+      }, fail);
+    },
+    setKey: (key) => f.setDoc(now, { key }),
+    listen: (key, kind, cb, fail) => listenTo(f, col(key, kind), cb, fail),
+    write: (key, kind, id, d) => writeTo(f, col(key, kind), id, d),
+    clear: async (key) => { for (const kind of ['members', 'sessions']) await Promise.all((await f.getDocsFromServer(col(key, kind))).docs.map((d) => f.deleteDoc(d.ref))); },
+  };
+}
+
 // 맞추기(sync.js)가 쓰는 통로. 자료는 club/main 아래 members·sessions에, 조각은 문서의 v 안에 둔다
 export function firestoreRemote(f, db) {
   const meta = f.doc(db, 'club', 'main');
   const col = (kind) => f.collection(db, 'club', 'main', kind);
-  const read = (d) => ({ id: d.id, pieces: d.data().v || {}, pending: d.metadata.hasPendingWrites });
   return {
-    // 서버에서 확인된 내용만 넘긴다(끊겨 있을 때의 임시 내용은 건너뜀)
-    listen: (kind, cb, fail) => f.onSnapshot(col(kind), { includeMetadataChanges: true }, (snap) => { if (!snap.metadata.fromCache) cb(snap.docs.map(read)); }, fail),
-    write: (kind, id, d) => f.setDoc(f.doc(col(kind), id), { v: Object.fromEntries(Object.entries(d).map(([k, v]) => [k, v === null ? f.deleteField() : v])) }, { merge: true }),
+    view: viewRemote(f, db),
+    listen: (kind, cb, fail) => listenTo(f, col(kind), cb, fail),
+    write: (kind, id, d) => writeTo(f, col(kind), id, d),
     async readAll(device) {
       const [m, members, sessions] = await Promise.all([f.getDocFromServer(meta), f.getDocsFromServer(col('members')), f.getDocsFromServer(col('sessions'))]);
       const x = m.data();
-      return { members: members.docs.map(read), sessions: sessions.docs.map(read), ready: !!x?.ready, busy: !!x && !x.ready && x.by !== device };
+      return { members: members.docs.map(readDoc), sessions: sessions.docs.map(readDoc), ready: !!x?.ready, busy: !!x && !x.ready && x.by !== device };
     },
     // 두 기기가 동시에 "처음 올리기"를 하지 않게 먼저 온 한 대만 맡는다
     claim: (device) => f.runTransaction(db, async (t) => {

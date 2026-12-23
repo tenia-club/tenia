@@ -641,9 +641,14 @@ body { letter-spacing: 0; }
 }
 .share-row { margin-top: 14px; }
 .cloud-text { min-width: 0; overflow-wrap: anywhere; }
-.allowed-tag { max-width: 100%; overflow-wrap: anywhere; font-size: 15px; }
+.allowed-tag { max-width: 100%; overflow-wrap: anywhere; white-space: normal; font-size: 15px; }
+.allowed-tag b { color: var(--ink); margin-right: 4px; }
 .list td.name-paused { background: #fff0cc; } /* 휴회회원 이름 칸: 연한 살구색 */
 /* 맨 위 "내보내기": 좁은 화면에서는 로고 옆에 두고 메뉴는 아랫줄로 */
 #export-btn { flex: none; white-space: nowrap; }
 @media (max-width: 899px) { #export-btn { margin-left: auto; } .topbar .tabs { order: 1; flex: 1 0 100%; } }
 .sheet.small .opt-grid { overflow: auto; padding-bottom: 4px; }
+/* 보기 전용 링크로 들어온 화면 */
+.view-banner { justify-content: space-between; font-size: 15px; }
+.view-banner button { flex: none; }
+.frozen, .court.frozen { pointer-events: none; }
