@@ -59,11 +59,86 @@ export function applyExclusions(players, rounds) {
   return players.map((p) => ({ ...p, avail: p.avail.map((ok, i) => ok && !(rounds[i]?.excluded || []).includes(p.pid)) }));
 }
 
-// 다시 짠 라운드에 자동제외 명단을 같은 시각끼리 옮겨 준다
+// ── 대진취소 · 코트취소 ──
+// round.cancelled: 빼 둔 경기(되살릴 때 씀), round.off: 이 라운드에 못 쓰는 코트 번호
+const people = (m) => [...m.a, ...m.b].filter(Boolean);
+const busy = (m) => !!(m.score || m.started);
+
+// round.manual: 수기로 정하는 코트 번호. 다시 섞어도 그대로 두고 나머지 코트만 짠다
+export function setManual(round, court, on) {
+  const rest = (round.manual || []).filter((c) => c !== court);
+  if (on || round.manual) round.manual = on ? [...rest, court].sort() : rest;
+}
+
+// 수기입력 시작: 코트를 빈칸으로 만든다. 시작했거나 점수가 있으면 하지 않는다
+export function startManual(round, court) {
+  let m = round.matches.find((x) => x.court === court);
+  if (m && busy(m)) return false;
+  if (!m) { // 자동으로 못 채워 비어 있던 코트
+    m = { court, score: null };
+    round.matches = [...round.matches, m].sort((x, y) => x.court - y.court);
+  }
+  Object.assign(m, { a: [null, null], b: [null, null] });
+  delete m.group;
+  setManual(round, court, true);
+  return true;
+}
+
+// 수기 코트 자리에 넣기. 다른 코트에 있던 사람이면 그 자리를 비우고 true(그 라운드의 나머지를 다시 짜야 함)
+export function seatManual(round, court, team, i, pick) {
+  let moved = false;
+  for (const m of round.matches) for (const t of ['a', 'b']) m[t].forEach((p, j) => { if (p && p === pick) { m[t][j] = null; if (m.court !== court && !(round.manual || []).includes(m.court)) moved = true; } });
+  round.matches.find((m) => m.court === court)[team][i] = pick === '__clear' ? null : pick;
+  return moved;
+}
+
+function stash(round, court) {
+  const m = round.matches.find((x) => x.court === court);
+  if (!m) return;
+  setManual(round, court, false);
+  round.matches = round.matches.filter((x) => x !== m);
+  round.cancelled = [...(round.cancelled || []).filter((x) => x.court !== court), m];
+}
+
+// 빼 둔 경기를 돌려놓는다. 그사이 다른 코트에 들어갔거나 참가자에서 빠진 사람 자리는 비워 둔다
+function unstash(round, court, pids) {
+  if (round.matches.some((m) => m.court === court)) return;
+  const old = (round.cancelled || []).find((x) => x.court === court) || { court, a: [null, null], b: [null, null], score: null };
+  const playing = new Set(round.matches.flatMap(people));
+  const seat = (p) => (p && pids.includes(p) && !playing.has(p) ? p : null);
+  round.cancelled = (round.cancelled || []).filter((x) => x.court !== court);
+  round.matches = [...round.matches, { ...old, a: old.a.map(seat), b: old.b.map(seat) }].sort((x, y) => x.court - y.court);
+}
+
+// 이 경기만 취소: 다른 경기는 그대로 두고, 다시 섞어도 유지되게 손본 라운드로 표시한다
+export function cancelMatch(round, court) {
+  const m = round.matches.find((x) => x.court === court);
+  if (!m || busy(m)) return false;
+  stash(round, court);
+  round.locked = true;
+  return true;
+}
+export function restoreMatch(round, court, pids) { unstash(round, court, pids); round.locked = true; }
+
+// 코트취소/되살리기: 이 라운드에서만 코트를 빼거나 돌려놓는다. 시작했거나 점수가 있는 코트는 그대로 둔다
+// 고정된 라운드는 그 경기만 빼고 넣는다. true를 돌려주면 나머지 라운드를 다시 짜야 한다
+export function setCourtOff(rounds, court, ri, off, pids) {
+  const r = rounds[ri];
+  if (off && r.matches.some((m) => m.court === court && busy(m))) return false;
+  const isBlank = (r) => !r.matches.some((m) => people(m).length) && r.matches.length > 0;
+  const redraw = rounds.some((r, i) => i >= ri && !isKept(r) && !isBlank(r));
+  if (off === (r.off || []).includes(court)) return false;
+  r.off = off ? [...(r.off || []), court].sort() : r.off.filter((c) => c !== court);
+  if (off) setManual(r, court, false);
+  if (isKept(r) || !redraw) { if (off) stash(r, court); else unstash(r, court, pids); }
+  return redraw;
+}
+
+// 다시 짠 라운드에 자동제외 명단과 못 쓰는 코트를 같은 시각끼리 옮겨 준다
 export function carryExclusions(oldRounds, newRounds) {
   return newRounds.map((r) => {
     const old = oldRounds.find((o) => o.time === r.time);
-    return old?.excluded?.length ? { ...r, excluded: [...old.excluded] } : r;
+    return { ...r, ...(old?.excluded?.length ? { excluded: [...old.excluded] } : {}), ...(old?.off?.length ? { off: [...old.off] } : {}), ...(old?.manual?.length ? { manual: [...old.manual] } : {}) };
   });
 }
 

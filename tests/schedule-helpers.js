@@ -27,7 +27,7 @@ export function gamesPerPlayer(r, players) {
   return [...c.values()];
 }
 export function gamesOf(r, pid) { return allMatches(r).filter((m) => [...m.a, ...m.b].includes(pid)).length; }
-export function noDuplicates(round) { const ps = round.matches.flatMap((m) => [...m.a, ...m.b]); return new Set(ps).size === ps.length; }
+export function noDuplicates(round) { const ps = round.matches.flatMap((m) => [...m.a, ...m.b]).filter(Boolean); return new Set(ps).size === ps.length; }
 export function partnerRepeats(r) {
   const seen = new Map(); let rep = 0;
   allTeams(r).forEach((t) => { const k = [...t].sort().join('|'); if (seen.has(k)) rep++; seen.set(k, 1); });

@@ -8,7 +8,7 @@ import { cumulativeStats } from '../core/stats.js';
 import { rankMembers, gradesFromRanking, basisFor } from '../core/ranking.js';
 import { guestRoster, memberStatus, isFemale } from '../core/roster.js';
 import { dayRecord, autoMoves, finalMoves, memberLevels, hasGroups, levelOrder, splitAB } from '../core/levels.js';
-import { DEFAULT_CELLS, newSession, pickCurrentSession, applySlotPick, remapRounds, setAttendeeTime, applyExclusions, carryExclusions, toggleExclusion, orientTeams } from '../core/session-ops.js';
+import { DEFAULT_CELLS, newSession, pickCurrentSession, applySlotPick, remapRounds, setAttendeeTime, applyExclusions, carryExclusions, toggleExclusion, orientTeams, cancelMatch, restoreMatch, setCourtOff, setManual, startManual, seatManual } from '../core/session-ops.js';
 
 // ── 모임(세션) ─────────────────────────────────────
 const currentSession = (state) => pickCurrentSession(state, nextSaturday(new Date()));
@@ -407,14 +407,15 @@ function actionBar(s, state, app) {
     s.warnings?.length ? h('ul', { class: 'warnings' }, s.warnings.map((w) => h('li', {}, w.message))) : null);
 }
 
-function runRegenerate(s, state) {
+// from: 이 라운드부터는 지금 시각이 지났어도 다시 짠다(코트취소)
+function runRegenerate(s, state, from = Infinity) {
   const { players, rankOrder } = playersFor(s, state, { resplit: true });
   snapshotGrades(s, players);
   const times = timesOf(s);
   // 새 라운드 틀(시각 기준)에 맞춰 정리한 뒤 다시 짠다. 오늘 모임이면 이미 치렀거나 치르는 중인 라운드는 그대로
   const mapped = remapRounds(s.rounds, times);
   if (!mapped.error) s.rounds = mapped.rounds;
-  const keepThrough = s.date === todayISO() ? currentRoundIndex(times, new Date(), s.slotMin) : -1;
+  const keepThrough = Math.min(from - 1, s.date === todayISO() ? currentRoundIndex(times, new Date(), s.slotMin) : -1);
   const before = s.rounds;
   const out = regenerate(s, applyExclusions(players, s.rounds), rankOrder, Date.now() & 0x7fffffff, { keepThrough });
   s.rounds = carryExclusions(before, out.rounds); s.warnings = out.warnings;
@@ -476,7 +477,7 @@ function restLabel(s, pid, ri, nameOf) {
   const t = s.rounds[ri].time;
   if (a?.arrive && t < a.arrive) return nameOf(pid) + '(늦참)';
   if (a?.leave && t >= a.leave) return nameOf(pid) + '(조퇴)';
-  if ((s.rounds[ri].excluded || []).includes(pid)) return nameOf(pid) + '(제외)';
+  if ((s.rounds[ri].excluded || []).includes(pid)) return nameOf(pid) + '(쉼)';
   return nameOf(pid);
 }
 
@@ -489,12 +490,77 @@ function roundView(s, r, ri, isNow, ctxBase, state, app, nameOf) {
   const restPids = r.rest.filter((p) => s.attendees.some((a) => a.pid === p));
   return h('section', { class: 'round tone-' + (ri % 4) + (isNow ? ' now' : '') + (r.matches.some((m) => m.score || m.started) ? ' going' : '') },
     h('div', { class: 'round-head' }, h('h3', {}, `${ri + 1}라운드`), h('span', { class: 'time' }, r.time), tags),
-    r.matches.length ? h('div', { class: 'courts' }, r.matches.map((m) => courtView(s, r, ri, m, issues.filter((i) => i.court === m.court), state, app, nameOf))) :
+    r.matches.length || gaps(s, r).length ? h('div', { class: 'courts' }, [
+      ...r.matches.map((m) => [m.court, courtView(s, r, ri, m, issues.filter((i) => i.court === m.court), state, app, nameOf)]),
+      ...gaps(s, r).map((g) => [g.court, gapView(s, r, ri, g, state, app, nameOf)])].sort((x, y) => x[0] - y[0]).map((x) => x[1])) :
       h('p', { class: 'muted' }, '이 라운드는 인원이 모자라 경기가 없어요'),
     h('div', { class: 'rest-row' },
       restPids.length ? h('div', { class: 'rest' }, '휴식: ', h('b', {}, restPids.map((p, i) => [i ? ', ' : '', h('span', { class: p === state.hlPid?.[s.id] ? 'hl' : '' }, restLabel(s, p, ri, nameOf))]))) : h('div'),
       h('button', { class: 'ghost small', onclick: () => editExclusions(s, r, ri, state, app, nameOf) },
-        (r.excluded || []).length ? `자동제외 ${(r.excluded || []).length}명 ✎` : '자동제외 +')));
+        (r.excluded || []).length ? `쉴 사람 ${(r.excluded || []).length}명 ✎` : '쉴 사람 +')));
+}
+
+// 취소했거나 자동으로 채우지 못해 비어 있는 코트들
+function gaps(s, r) {
+  const has = (c) => r.matches.some((m) => m.court === c);
+  const off = (r.off || []).filter((c) => c <= s.courts && !has(c)).map((court) => ({ court, off: true }));
+  const gone = [...off, ...(r.cancelled || []).filter((m) => !has(m.court) && !(r.off || []).includes(m.court)).map((m) => ({ court: m.court, m }))];
+  const empty = Array.from({ length: s.courts }, (_, i) => i + 1).filter((c) => !has(c) && !gone.some((g) => g.court === c)).map((court) => ({ court, empty: true }));
+  return [...gone, ...empty];
+}
+
+function gapView(s, r, ri, g, state, app, nameOf) {
+  if (g.empty) {
+    return h('div', { class: 'court gone' },
+      h('div', { class: 'court-head' }, `${g.court}코트`, h('span', { class: 'tag' }, '빈 코트'), h('div', { class: 'spacer' }),
+        h('button', { class: 'ghost small', onclick: () => toManual(s, r, ri, { court: g.court, a: [], b: [] }, app) }, '수기입력'),
+        h('button', { class: 'ghost small', onclick: () => courtOff(s, ri, g.court, true, state, app) }, '코트취소')),
+      h('p', { class: 'muted' }, '자동으로 채우지 못한 코트예요'));
+  }
+  const names = g.m ? [...g.m.a, ...g.m.b].filter((p) => p && s.attendees.some((a) => a.pid === p)).map(nameOf).join(' · ') : '';
+  const back = async () => {
+    if (g.off) return courtOff(s, ri, g.court, false, state, app);
+    restoreMatch(r, g.court, activePids(s));
+    recomputeRest(s);
+    await save(s, app);
+  };
+  return h('div', { class: 'court gone' },
+    h('div', { class: 'court-head' }, `${g.court}코트`, h('span', { class: 'tag' }, g.off ? '코트취소' : '대진취소'), h('div', { class: 'spacer' }), h('button', { class: 'ghost small', onclick: back }, '되살리기')),
+    h('p', { class: 'muted' }, g.off ? '이 시간에는 쓰지 않는 코트예요' : names || '빈 경기'));
+}
+
+const activePids = (s) => s.attendees.filter((a) => !a.absent).map((a) => a.pid);
+
+async function dropMatch(s, r, ri, m, app, nameOf) {
+  const names = [...m.a, ...m.b].filter(Boolean).map(nameOf).join('·');
+  if (!(await confirmDialog(`${ri + 1}라운드 ${m.court}코트 대진을 취소할까요?\n${names}\n\n이 경기만 없어지고 다른 경기는 그대로예요.`, '대진취소'))) return;
+  cancelMatch(r, m.court);
+  recomputeRest(s);
+  await save(s, app);
+}
+
+// 수기입력: 이 코트만 비우고 직접 넣는다. 자동으로: 다시 자동 대진에 넣는다
+async function toManual(s, r, ri, m, app) {
+  if ([...m.a, ...m.b].some(Boolean) && !(await confirmDialog(`${ri + 1}라운드 ${m.court}코트를 비우고 직접 넣을까요?\n\n"다시 섞기"를 해도 이 코트는 그대로 있어요.`, '수기입력'))) return;
+  startManual(r, m.court);
+  recomputeRest(s);
+  await save(s, app);
+}
+
+async function toAuto(s, r, ri, m, state, app) {
+  const redraw = !isKept(r);
+  if (redraw && !(await confirmDialog(`${ri + 1}라운드 ${m.court}코트를 자동 대진에 넣을까요?\n\n점수가 없고 손보지 않은 라운드는 다시 짜요.`, '자동으로'))) return;
+  setManual(r, m.court, false);
+  if (redraw) runRegenerate(s, state, ri);
+  await save(s, app);
+}
+
+// 코트취소(off) · 되살리기: 코트를 빼거나 돌려놓고, 점수가 없고 손보지 않은 라운드를 다시 짠다
+async function courtOff(s, ri, court, off, state, app) {
+  if (!(await confirmDialog(`${ri + 1}라운드에서 ${court}코트를 ${off ? '뺄까요' : '다시 쓸까요'}?\n\n점수가 없고 손보지 않은 라운드는 다시 짜요.`, off ? '코트취소' : '되살리기'))) return;
+  if (setCourtOff(s.rounds, court, ri, off, activePids(s))) runRegenerate(s, state, ri);
+  recomputeRest(s);
+  await save(s, app);
 }
 
 // 라운드별 자동제외: 고른 사람은 이 라운드 자동 대진에서 빠진다
@@ -504,9 +570,9 @@ async function editExclusions(s, r, ri, state, app, nameOf, m = null) {
   const here = s.attendees.filter((a) => !a.absent && availableRounds(a, times)[ri]);
   const onCourt = m ? new Set([...m.a, ...m.b].filter(Boolean)) : new Set();
   const v = await pickName({
-    title: `${ri + 1}라운드${m ? ` ${m.court}코트` : ''} 자동제외 (누르면 넣고 빼요)`,
+    title: `${ri + 1}라운드${m ? ` ${m.court}코트` : ''} 쉴 사람 (누르면 넣고 빼요)`,
     groups: [
-      { label: '제외된 사람 (누르면 다시 넣어요)', items: here.filter((a) => ex.has(a.pid)).map((a) => ({ pid: a.pid, name: nameOf(a.pid), note: '제외' })) },
+      { label: '쉬는 사람 (누르면 다시 넣어요)', items: here.filter((a) => ex.has(a.pid)).map((a) => ({ pid: a.pid, name: nameOf(a.pid), note: '쉼' })) },
       ...(m ? [{ label: `${m.court}코트 사람`, items: here.filter((a) => onCourt.has(a.pid) && !ex.has(a.pid)).map((a) => ({ pid: a.pid, name: nameOf(a.pid) })) }] : []),
       { label: m ? '그 밖에 이 라운드에 나올 수 있는 사람' : '이 라운드에 나올 수 있는 사람', items: here.filter((a) => !ex.has(a.pid) && !onCourt.has(a.pid)).map((a) => ({ pid: a.pid, name: nameOf(a.pid) })) },
     ],
@@ -531,7 +597,8 @@ function courtView(s, r, ri, m, issues, state, app, nameOf) {
   const key = `${s.id}:${ri}:${m.court}`;
   const open = state.scoreOpen === key;
   const full = [...m.a, ...m.b].every(Boolean);
-  const labels = [...new Set(issues.filter((i) => !i.block).map((i) => i.label))];
+  const byHand = (r.manual || []).includes(m.court);
+  const labels = [...new Set(issues.filter((i) => !i.block && !(byHand && i.code === 'LEVEL_MIX')).map((i) => i.label))];
   const blocks = [...new Set(issues.filter((i) => i.block).map((i) => i.label))];
   const win = m.score ? (m.score.a === 6 ? 'a' : 'b') : null;
   const res = (t) => (win ? (win === t ? ' win' : ' lose') : '');
@@ -543,9 +610,10 @@ function courtView(s, r, ri, m, issues, state, app, nameOf) {
   };
   return h('div', { class: 'court' + stage, onclick: askStart },
     h('div', { class: 'court-head' }, `${m.court}코트`, win ? h('span', { class: 'tag stage done' }, '끝') : m.started ? h('span', { class: 'tag stage live' }, '진행 중') : null, m.group && hasGroups(s.mode) ? h('span', { class: 'tag group' }, `${m.group}조`) : null,
+      byHand ? h('span', { class: 'tag' }, '수기') : null,
       blocks.map((l) => h('span', { class: 'tag bad' }, l)), labels.map((l) => h('span', { class: 'tag warn' }, l)),
       h('div', { class: 'spacer' }),
-      h('button', { class: 'ghost small', onclick: () => editExclusions(s, r, ri, state, app, nameOf, m) }, '제외')),
+      h('button', { class: 'ghost small', onclick: () => editExclusions(s, r, ri, state, app, nameOf, m) }, '쉴 사람')),
     // 왼쪽 팀 : 오른쪽 팀 — 점수(왼쪽 : 오른쪽)와 같은 방향
     h('div', { class: 'match-row' },
       h('div', { class: 'team team-a' + sideClass(s, m.a) + res('a') }, win === 'a' ? h('span', { class: 'win-badge' }, '승리') : null, s.mode === 'team' ? h('span', { class: 'team-label' }, '청팀') : null, slot('a', 0), h('span', { class: 'amp' }, '&'), slot('a', 1)),
@@ -554,7 +622,12 @@ function courtView(s, r, ri, m, issues, state, app, nameOf) {
     open ? scorePad(s, m, key, state, app, nameOf) :
       !m.score && !m.started && full ? h('button', { class: 'score-btn none start-btn', onclick: (e) => { e.stopPropagation(); askStart({ target: e.currentTarget.parentNode }); } }, '▶ 게임 시작') :
       h('button', { class: 'score-btn' + (m.score ? '' : ' none'), disabled: !full, onclick: () => { state.scoreOpen = key; state.scoreDraft = m.score ? { ...m.score } : { a: null, b: null }; state.scoreMsg = ''; app.keepScroll = true; app.rerender(); } },
-        m.score ? [h('b', { class: win === 'a' ? 'w' : 'l' }, m.score.a), h('i', {}, ':'), h('b', { class: win === 'b' ? 'w' : 'l' }, m.score.b)] : '점수 입력'));
+        m.score ? [h('b', { class: win === 'a' ? 'w' : 'l' }, m.score.a), h('i', {}, ':'), h('b', { class: win === 'b' ? 'w' : 'l' }, m.score.b)] : '점수 입력'),
+    m.score || open ? null : h('div', { class: 'court-tools' }, m.started
+      ? h('button', { class: 'ghost small', onclick: async () => { if (await confirmDialog(`${ri + 1}라운드 ${m.court}코트를 시작 전으로 되돌릴까요? 대진은 그대로 남아요.`, '시작취소')) { m.started = false; await save(s, app); } } }, '시작취소')
+      : [h('button', { class: 'ghost small', onclick: () => (byHand ? toAuto(s, r, ri, m, state, app) : toManual(s, r, ri, m, app)) }, byHand ? '자동으로' : '수기입력'),
+        h('button', { class: 'ghost small', onclick: () => dropMatch(s, r, ri, m, app, nameOf) }, '대진취소'),
+        h('button', { class: 'ghost small', onclick: () => courtOff(s, ri, m.court, true, state, app) }, '코트취소')]));
 }
 
 function sideClass(s, team) {
@@ -604,12 +677,18 @@ async function editSlot(s, r, ri, m, team, i, state, app, nameOf) {
     title: `${ri + 1}라운드 ${m.court}코트 · ${current ? nameOf(current) + ' 자리' : '빈 자리'}`,
     groups: [
       { label: '이 라운드에 비어 있는 사람', items: free },
-      { label: '이미 다른 코트에 있는 사람 (누르면 자리를 맞바꿔요)', items: elsewhere },
+      { label: (r.manual || []).includes(m.court) && !isKept(r) ? '이미 다른 자리에 있는 사람 (누르면 데려오고 나머지를 다시 짜요)' : '이미 다른 코트에 있는 사람 (누르면 자리를 맞바꿔요)', items: elsewhere },
       { label: '이 시간에 없는 사람', items: away },
     ],
     extra: current ? [{ label: '자리 비우기', value: '__clear' }] : [],
   });
   if (!v) return;
+  // 수기 코트: 라운드를 고정하지 않고 이 코트만 정한다. 다른 코트에서 데려왔으면 나머지 코트를 다시 짠다
+  if ((r.manual || []).includes(m.court) && !isKept(r)) {
+    if (seatManual(r, m.court, team, i, v)) { runRegenerate(s, state, ri); toast(`${nameOf(v)} 님이 있던 코트를 다시 짰어요`); }
+    recomputeRest(s);
+    return save(s, app);
+  }
   const out = applySlotPick(r, m.court, team, i, v);
   if (out.touchedScored && !(await confirmDialog(`${nameOf(v)} 님이 있던 경기에는 점수가 있어요. 맞바꾸면 그 점수가 다른 사람 기록이 돼요. 계속할까요?`, '맞바꾸기'))) return;
   s.rounds[ri] = out.round;

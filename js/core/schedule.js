@@ -104,8 +104,14 @@ function recordRound(round, ctx, games) {
   }
 }
 
+// offCourts: 라운드 번호 → 못 쓰는 코트 번호들, held: 라운드 번호 → 수기로 넣은 경기들(그대로 두고 나머지 코트만 짠다)
+function openCourts({ courts, offCourts = {}, held = {} }, ri) {
+  return Array.from({ length: courts }, (_, i) => i + 1).filter((c) => !(offCourts[ri] || []).includes(c) && !(held[ri] || []).some((m) => m.court === c));
+}
+const heldPeople = (input, ri) => (input.held?.[ri] || []).flatMap((m) => [...m.a, ...m.b]).filter(Boolean);
+
 function attempt(input, seed) {
-  const { players, times, courts, keepRounds = [], topGroup = null, topRound = -1 } = input;
+  const { players, times, keepRounds = [], topGroup = null, topRound = -1 } = input;
   const mode = input.mode || 'rotation';
   const mixed = mode === 'rotation' && input.mixed;
   const rng = makeRng(seed);
@@ -119,6 +125,8 @@ function attempt(input, seed) {
   const info = [];
 
   times.forEach((time, ri) => {
+    // 이 라운드에 쓸 수 있는 코트. 아래에서는 1번부터 센 자리로 짜고, 넣을 때 실제 코트 번호로 바꾼다
+    const open = openCourts(input, ri), courts = open.length;
     const avail = players.filter((p) => p.avail[ri]).map((p) => p.pid);
     if (keep.has(ri)) {
       const kr = keep.get(ri);
@@ -129,15 +137,26 @@ function attempt(input, seed) {
       info.push({ k: kr.matches.length, mixedCourts: 0, wantMixed: 0 });
       return;
     }
+    // 수기 코트에 있는 사람은 다른 코트에 넣지 않고, 친 것으로 세어 경기 수를 고르게 맞춘다
+    const heldMatches = input.held?.[ri] || [], sitting = heldPeople(input, ri);
+    for (const p of sitting) { const i = avail.indexOf(p); if (i >= 0) avail.splice(i, 1); }
+    const share = (list, slots, test) => {
+      const all = [...list, ...sitting.filter(test)];
+      all.forEach((p) => { expected[p] += (slots + all.length - list.length) / all.length; });
+    };
     const prio = (p) => games[p] - expected[p] + rng() * 0.01;
     const order = (list) => list.map((p) => [prio(p), p]).sort((x, y) => x[0] - y[0]).map((x) => x[1]);
     const pushRound = (matches, chosen, extra = {}) => {
       const round = {
         index: ri, time, locked: false,
-        matches: matches.map((m, i) => ({ court: m.court ?? i + 1, a: m.a, b: m.b, score: null, ...(m.group ? { group: m.group } : {}) })),
-        rest: players.map((p) => p.pid).filter((p) => !chosen.includes(p)),
+        matches: matches.map((m, i) => ({ court: open[(m.court ?? i + 1) - 1], a: m.a, b: m.b, score: null, ...(m.group ? { group: m.group } : {}) })),
+        rest: players.map((p) => p.pid).filter((p) => !chosen.includes(p) && !sitting.includes(p)),
       };
       for (const m of round.matches) cost += matchCost(m.a, m.b, ctx);
+      if (heldMatches.length) {
+        round.matches = [...round.matches, ...heldMatches].sort((x, y) => x.court - y.court);
+        for (const m of heldMatches) { const ps = [...m.a, ...m.b]; if (ps.some((p) => !p)) ps.filter(Boolean).forEach((p) => { games[p]++; }); }
+      }
       recordRound(round, ctx, games);
       rounds.push(round);
       info.push({ k: round.matches.length, mixedCourts: 0, wantMixed: 0, ...extra });
@@ -146,8 +165,8 @@ function attempt(input, seed) {
     if (mode === 'team') {
       const blue = avail.filter((p) => ctx.side[p] === 'blue'), white = avail.filter((p) => ctx.side[p] === 'white');
       const kt = Math.min(courts, Math.floor(blue.length / 2), Math.floor(white.length / 2));
-      blue.forEach((p) => { expected[p] += (2 * kt) / blue.length; });
-      white.forEach((p) => { expected[p] += (2 * kt) / white.length; });
+      share(blue, 2 * kt, (p) => ctx.side[p] === 'blue');
+      share(white, 2 * kt, (p) => ctx.side[p] === 'white');
       const cb = order(blue).slice(0, 2 * kt), cw = order(white).slice(0, 2 * kt);
       pushRound(kt > 0 ? arrangeTeam(cb, cw, kt, ctx, rng) : [], [...cb, ...cw]);
       return;
@@ -158,16 +177,14 @@ function attempt(input, seed) {
       avail.forEach((p) => (byLevel[ctx.grade[p]] || byLevel.B).push(p));
       const cnt = { A: 0, B: 0, C: 0 };
       const played = (g) => byLevel[g].reduce((n, p) => n + games[p], 0);
-      // 코트가 조 수 이상: 1코트 A조, 2코트 B조, (ABC전은) 3코트 C조 고정. 남는 코트만 고르게 나눈다
+      // 코트가 조 수 이상이면 먼저 1코트 A조, 2코트 B조, (ABC전은) 3코트 C조. 모자라면(ABC전 2면) A조부터 넣는다
+      // 4명이 안 되는 조의 코트와 남는 코트는 비우지 않고, 더 칠 수 있는 조가 고르게 쓴다
       const fixed = courts >= GS.length;
       if (fixed) GS.forEach((g) => { if (byLevel[g].length >= 4) cnt[g] = 1; });
-      // 코트가 모자라도(ABC전 2면) 1코트는 늘 A조. 1면뿐이면 다른 조가 못 치게 되므로 돌아가며 쓴다
-      const aFirst = !fixed && courts >= 2 && byLevel.A.length >= 4;
-      if (aFirst) cnt.A = 1;
-      // A조가 4명이 안 되는 라운드는 1코트를 비우지 않고 남는 코트처럼 다른 조가 돌아가며 쓴다
-      const freeOne = fixed && byLevel.A.length < 4;
-      const extraCourts = [...(freeOne ? [1] : []), ...Array.from({ length: Math.max(0, courts - GS.length) }, (_, i) => GS.length + 1 + i)];
-      for (let t = fixed ? courts - extraCourts.length : aFirst ? 1 : 0; t < courts; t++) {
+      else if (courts >= 2 && byLevel.A.length >= 4) cnt.A = 1;
+      const base = { ...cnt };
+      const extraCourts = Array.from({ length: courts }, (_, i) => i + 1).filter((c) => !base[' ABC'[c]]);
+      for (let t = cnt.A + cnt.B + cnt.C; t < courts; t++) {
         const cand = GS.filter((g) => byLevel[g].length >= 4 * (cnt[g] + 1));
         if (!cand.length) break;
         cand.sort((x, y) => (played(x) + 4 * cnt[x]) / byLevel[x].length - (played(y) + 4 * cnt[y]) / byLevel[y].length);
@@ -175,9 +192,7 @@ function attempt(input, seed) {
       }
       const matches = [], chosen = [];
       for (const g of GS) {
-        const n = byLevel[g].length;
-        if (!n) continue;
-        byLevel[g].forEach((p) => { expected[p] += (4 * cnt[g]) / n; });
+        share(byLevel[g], 4 * cnt[g], (p) => ctx.grade[p] === g);
         if (!cnt[g]) continue;
         const cg = order(byLevel[g]).slice(0, 4 * cnt[g]);
         chosen.push(...cg);
@@ -189,7 +204,7 @@ function attempt(input, seed) {
     }
 
     const k = Math.min(courts, Math.floor(avail.length / 4));
-    avail.forEach((p) => { expected[p] += (4 * k) / Math.max(avail.length, 1); });
+    share(avail, 4 * k, () => true);
 
     let chosen = [];
     let fixedGroup = null;
@@ -219,12 +234,15 @@ function attempt(input, seed) {
 
 function warningsFor(best, input) {
   const w = [];
-  const { courts, players, times } = input;
+  const { players, times } = input;
   best.rounds.forEach((r, ri) => {
     if (input.keepRounds?.some((k) => k.index === ri)) return;
-    const availN = players.filter((p) => p.avail[ri]).length;
+    const courts = openCourts(input, ri).length;
+    if (!courts) return; // 코트를 모두 취소했거나 수기로 정한 라운드
+    const made = r.matches.length - (input.held?.[ri] || []).length;
+    const availN = players.filter((p) => p.avail[ri]).length - heldPeople(input, ri).length;
     if (r.matches.length === 0) w.push({ code: 'EMPTY_ROUND', round: ri, message: `${ri + 1}라운드(${times[ri]})는 인원이 4명보다 적어 경기가 없어요` });
-    else if (r.matches.length < courts) w.push({ code: 'SHORT_ROUND', round: ri, message: `${ri + 1}라운드(${times[ri]})는 ${availN}명이라 ${r.matches.length}면만 써요` });
+    else if (made < courts) w.push({ code: 'SHORT_ROUND', round: ri, message: `${ri + 1}라운드(${times[ri]})는 ${availN}명이라 ${made}면만 써요` });
     const inf = best.info[ri];
     if (input.mixed && inf.wantMixed > inf.mixedCourts) {
       w.push({ code: 'GENDER_IMBALANCE', round: ri, message: `${ri + 1}라운드: 혼복 ${inf.mixedCourts}면, 섞은 코트 ${r.matches.length - inf.mixedCourts}면` });
@@ -271,7 +289,7 @@ export function generateSchedule(input) {
     if (!four) topWarn.push({ code: 'TOP_GAME_IMPOSSIBLE', message: '상급자 4명이 모이지 않아 상급자 경기를 넣지 못했어요' });
     else if (!already) {
       const byPid = new Map(input.players.map((p) => [p.pid, p]));
-      const ri = input.times.findIndex((_, i) => !keepIdx.has(i) && four.every((pid) => byPid.get(pid).avail[i]));
+      const ri = input.times.findIndex((_, i) => !keepIdx.has(i) && openCourts(input, i).length && four.every((pid) => byPid.get(pid).avail[i] && !heldPeople(input, i).includes(pid)));
       if (ri < 0) topWarn.push({ code: 'TOP_GAME_IMPOSSIBLE', message: '상급자 4명이 함께 있는 라운드가 없어 상급자 경기를 넣지 못했어요' });
       else { input.topGroup = four; input.topRound = ri; }
     }
@@ -298,7 +316,14 @@ export function regenerate(session, players, rankOrder, seed, opts = {}) {
       const playing = r.matches.flatMap((m) => [...m.a, ...m.b]);
       return { ...r, rest: ids.filter((p) => !playing.includes(p)) };
     });
-  return generateSchedule({ players, times, courts: session.courts, mixed: session.mixed, mode: session.mode || 'rotation', keepRounds, rankOrder, seed });
+  const offCourts = Object.fromEntries(session.rounds.map((r, i) => [i, r.off || []]));
+  // 수기 코트: 빠진 사람 자리만 비우고 그대로 둔다
+  const byPid = new Map(players.map((p) => [p.pid, p]));
+  const held = Object.fromEntries(session.rounds.map((r, i) => {
+    const seat = (p) => (p && byPid.get(p)?.avail[i] ? p : null);
+    return [i, r.matches.filter((m) => (r.manual || []).includes(m.court) && m.court <= session.courts).map((m) => ({ ...m, a: m.a.map(seat), b: m.b.map(seat) }))];
+  }));
+  return generateSchedule({ players, times, courts: session.courts, offCourts, held, mixed: session.mixed, mode: session.mode || 'rotation', keepRounds, rankOrder, seed });
 }
 
 // 수동으로 짠 라운드 검사. 등급 문자는 라벨에 드러내지 않는다

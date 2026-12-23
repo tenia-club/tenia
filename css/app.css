@@ -652,3 +652,9 @@ body { letter-spacing: 0; }
 .view-banner { justify-content: space-between; font-size: 15px; }
 .view-banner button { flex: none; }
 .frozen, .court.frozen { pointer-events: none; }
+/* 시작취소 · 대진취소 · 코트취소 */
+.court-tools { display: flex; justify-content: flex-end; gap: 4px; }
+.court.gone { background: #f3f5f6; border: 2px dashed #cfd8dc; justify-content: flex-start; }
+.court.gone .court-head { color: var(--muted); }
+.court.gone p { margin: 0; }
+.court-tools { flex-wrap: wrap; }
