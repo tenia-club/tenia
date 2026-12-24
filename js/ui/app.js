@@ -8,6 +8,7 @@ import { createMirror, viewKeyOf } from '../mirror.js';
 import { createViewStore, lockView } from '../viewer.js';
 import { uid } from './util.js';
 import { openExport } from './export.js';
+import { setupSaver } from './saver.js';
 
 const TAB_MODULES = { 1: './tab-members.js', 2: './tab-records.js', 3: './tab-bracket.js', 4: './tab-partners.js', 5: './tab-fees.js' };
 
@@ -176,4 +177,11 @@ async function start(load) {
   await app.showTab(3);
   setupSync(app.state.store.sync).catch((e) => console.warn('sync', e));
 }
+// 예전에 가로 고정으로 설치된 앱: 다시 설치하지 않아도 돌아가게 고정을 풀어 본다(안 되는 기기에서는 그냥 넘어간다)
+function freeRotation() {
+  if (!matchMedia('(display-mode: standalone)').matches) return;
+  try { screen.orientation?.lock?.('any')?.catch(() => {}); } catch { /* 지원하지 않는 브라우저 */ }
+}
+freeRotation();
+setupSaver();
 start(window.__viewLoad);
