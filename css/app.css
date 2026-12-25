@@ -666,3 +666,37 @@ body { letter-spacing: 0; }
 #saver.off { opacity: 0; visibility: hidden; pointer-events: none; }
 #saver:has(p:empty) { animation: saver-gone 0s 8s forwards; }
 @keyframes saver-gone { to { visibility: hidden; } }
+
+/* 좁은 화면(폴드 펼침·핸드폰 가로·세로)에서도 한 줄에 1·2·3코트를 나란히 */
+@media (max-width: 899px) {
+  .courts { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; grid-auto-flow: dense; }
+  .court { min-width: 0; padding: 8px; }
+  .court-head { flex-wrap: wrap; }
+  .court:has(.score-pad) { grid-column: 1 / -1; } /* 점수 넣는 동안은 숫자를 누르기 쉽게 넓게 */
+}
+/* 핸드폰 세로: 칸이 좁아 두 팀을 위아래로 */
+@media (max-width: 599px) {
+  main#view { padding-left: 8px; padding-right: 8px; }
+  .round { padding: 8px 6px; }
+  .courts { gap: 5px; }
+  .court { padding: 6px 5px; border-radius: 14px; }
+  .court-head { font-size: 14px; gap: 3px; }
+  .court-head .tag { font-size: 11px; padding: 2px 6px; }
+  .court:not(:has(.score-pad)) .match-row { grid-template-columns: minmax(0, 1fr); gap: 3px; }
+  .match-row .team { gap: 3px; padding: 5px 4px; }
+  .match-row .team .amp { display: none; }
+  .match-row .team .slot { min-height: 36px; padding: 2px; font-size: 17px; letter-spacing: 0; }
+  .match-row .vs { justify-content: center; }
+  .vs span { font-size: 11px; padding: 1px 8px; }
+  .score-btn { min-height: 42px; font-size: 24px; padding: 2px 4px; }
+  .score-btn.none { font-size: 14px; padding: 2px; }
+  .court-head .ghost.small, .court-tools .ghost.small { font-size: 12px; padding: 5px 6px; }
+  .court-tools { justify-content: center; }
+}
+/* 폴드 펼침: 이름이 두 줄로 꺾이지 않게 */
+@media (min-width: 600px) and (max-width: 799px) {
+  .court:not(:has(.score-pad)) .match-row { gap: 3px; }
+  .court:not(:has(.score-pad)) .match-row .team { padding: 10px 3px; }
+  .court:not(:has(.score-pad)) .match-row .team .slot { font-size: 17px; letter-spacing: 0; padding: 2px 0; white-space: nowrap; }
+  .court:not(:has(.score-pad)) .vs span { font-size: 11px; padding: 1px 5px; }
+}

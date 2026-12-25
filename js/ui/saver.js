@@ -1,5 +1,5 @@
 // 악어 화면: 앱을 처음 열 때(태블릿·핸드폰은 누를 때까지), 태블릿·핸드폰을 한동안 안 만지면 다시 나온다
-import { load, render } from './walk.js';
+import { load, render, wiped } from './walk.js';
 
 export const START_MS = 3000;
 export const IDLE_MS = 90 * 1000;
@@ -23,21 +23,30 @@ export function showSaver(box, { ms = 0, hint = '', onClose } = {}) {
   box.querySelector('p').textContent = hint;
   box.classList.remove('off');
   let raf = 0, timer = 0, from = 0, closed = false;
-  const size = () => { const r = Math.min(2, devicePixelRatio || 1); cv.width = innerWidth * r; cv.height = innerHeight * r; g.setTransform(r, 0, 0, r, 0, 0); if (from && still()) render(g, 0, innerWidth, innerHeight); };
+  const ratio = () => Math.min(2, devicePixelRatio || 1);
+  const size = () => { const r = ratio(); cv.width = innerWidth * r; cv.height = innerHeight * r; g.setTransform(r, 0, 0, r, 0, 0); if (from && still()) render(g, 0, innerWidth, innerHeight); };
   const close = () => {
     if (closed) return;
     closed = true; stop = null;
     cancelAnimationFrame(raf); clearTimeout(timer);
-    removeEventListener('resize', size); removeEventListener('keydown', close);
+    removeEventListener('resize', size); removeEventListener('keydown', close); cv.removeEventListener('contextrestored', again);
     box.removeEventListener('click', close);
     box.classList.add('off');
     onClose?.();
   };
   stop = close;
   box.addEventListener('click', close); addEventListener('keydown', close); addEventListener('resize', size);
-  const loop = (t) => { from ||= t; render(g, still() ? 0 : (t - from) / 1000, innerWidth, innerHeight); if (!still()) raf = requestAnimationFrame(loop); };
+  const loop = (t) => {
+    // 핸드폰이 그림 기억을 비웠으면 조각 그림과 배율을 다시 준비한다(안 하면 절반 크기로 그려지고 자국이 남는다)
+    if (wiped()) { ready = null; prepare(); return; }
+    if (Math.abs(g.getTransform().a - ratio()) > 0.01 && !g.isContextLost?.()) size();
+    from ||= t; render(g, still() ? 0 : (t - from) / 1000, innerWidth, innerHeight); if (!still()) raf = requestAnimationFrame(loop);
+  };
+  const again = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(loop); };
+  const prepare = () => (ready ||= load()).then(() => { if (!closed) { size(); again(); } }).catch((e) => { console.warn('saver', e); ready = null; close(); });
+  cv.addEventListener('contextrestored', again);
   if (ms) timer = setTimeout(close, ms);
-  (ready ||= load()).then(() => { if (!closed) { size(); raf = requestAnimationFrame(loop); } }).catch((e) => { console.warn('saver', e); ready = null; close(); });
+  prepare();
 }
 
 // 태블릿은 앱이 열려 있는 동안 화면이 저절로 꺼지지 않게 한다(안 되는 기기에서는 그냥 넘어간다)

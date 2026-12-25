@@ -1,7 +1,11 @@
 // 로고 악어가 노래하며 걷는 그림. 로고(icons/logo.jpg)에서 글자·얼굴·팔을 떼어 쓰고 다리·꼬리·라켓은 그린다
-const W=492,H=610,GROUND=566,LW=4.6; let sprite,BG,live,lg,letters=[];
+const W=492,H=610,GROUND=566,LW=4.6; let sprite,BG,live,lg,letters=[],marks=[];
+// 핸드폰이 그림 기억을 비우면 캔버스 설정도 처음 값으로 돌아간다. 표시해 둔 값이 사라졌으면 조각 그림을 다시 준비해야 한다
+const MARK=7, mark=c=>{const g=c.getContext('2d');g.miterLimit=MARK;marks.push(g);return g};
+export const wiped=()=>marks.some(g=>g.isContextLost?.()||g.miterLimit!==MARK);
 export async function load(){
-  const i=new Image; i.src='icons/logo.jpg'; await i.decode();
+  const i=new Image; i.src=new URL('../../icons/logo.jpg',import.meta.url); await i.decode();
+  letters=[];marks=[];
   const mk=()=>{const c=document.createElement('canvas');c.width=W;c.height=H;return c};
   const c=mk(),g=c.getContext('2d',{willReadFrequently:true}); g.drawImage(i,0,0);
   const d=g.getImageData(0,0,W,H),p=d.data; BG=[p[4*(20*W+20)],p[4*(20*W+20)+1],p[4*(20*W+20)+2]];
@@ -10,10 +14,10 @@ export async function load(){
   for(let k=0;k<p.length;k+=4){ let cy=(p[k+2]-p[k])/(BG[2]-BG[0]); cy=Math.max(0,Math.min(1,(cy-.06)/.88)); const a=1-cy;
     for(let j=0;j<3;j++) p[k+j]=a>.02?Math.max(0,Math.min(255,(p[k+j]-cy*BG[j])/a)):0; p[k+3]=Math.round(a*255); }
   g.putImageData(d,0,0); cutLetters(d,mk);
-  sprite=mk(); const s=sprite.getContext('2d'); s.beginPath();
+  sprite=mk(); const s=mark(sprite); s.beginPath();
   [[60,226],[420,226],[420,440],[400,470],[380,481],[366,479],[350,473.5],[331,466],[321,462],[312,467.5],[290,469],[281,460],[278.5,440],[276,415],[271,390],[267,365],[267,352],[60,352]].forEach((q,n)=>n?s.lineTo(...q):s.moveTo(...q));
   s.closePath(); s.clip(); s.drawImage(c,0,0);
-  live=mk(); lg=live.getContext('2d');
+  live=mk(); lg=mark(live);
 }
 const cap=(x1,y1,r1,x2,y2,r2)=>{const P=new Path2D,a=Math.atan2(y2-y1,x2-x1),d=Math.hypot(x2-x1,y2-y1),b=Math.acos(Math.max(-1,Math.min(1,(r1-r2)/Math.max(d,1e-6))));
   P.arc(x1,y1,r1,a+b,a-b+2*Math.PI);P.arc(x2,y2,r2,a-b,a+b);P.closePath();return P};
@@ -66,7 +70,7 @@ function cutLetters(d,mk){
   for(let k=0;k<W*225;k++){ if(lab[k]||p[4*k+3]<20)continue; n++; const st=[k]; lab[k]=n; let x0=W,x1=0,y0=H,y1=0,px=[];
     while(st.length){const q=st.pop(),x=q%W,y=(q-x)/W;px.push(q);x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);
       for(const[a,b]of[[1,0],[-1,0],[0,1],[0,-1],[1,1],[-1,1],[1,-1],[-1,-1]]){const X=x+a,Y=y+b;if(X<0||Y<0||X>=W||Y>=225)continue;const z=Y*W+X;if(!lab[z]&&p[4*z+3]>=20){lab[z]=n;st.push(z)}}}
-    if(px.length<60)continue; const c=mk(),g=c.getContext('2d'),o=g.createImageData(W,H); for(const q of px){o.data[4*q+3]=p[4*q+3]} g.putImageData(o,0,0);
+    if(px.length<60)continue; const c=mk(),g=mark(c),o=g.createImageData(W,H); for(const q of px){o.data[4*q+3]=p[4*q+3]} g.putImageData(o,0,0);
     letters.push({c,x0,y0,w:x1-x0+1,h:y1-y0+1,big:y0<150}); }
   letters.sort((a,b)=>(b.big-a.big)||a.x0-b.x0); letters.forEach((l,i)=>l.i=i);
 }
