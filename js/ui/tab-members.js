@@ -137,7 +137,7 @@ function renderList(root, state, app) {
         h('td', { class: 'num' }, dateLabel(g.lastDate))))))));
 }
 
-// 연락처: 전화 걸기·문자·카카오톡 열기 (카톡은 특정 사람 채팅방을 바로 열 수 없어 앱만 열어요)
+// 연락처: 전화 걸기·문자·카카오톡 열기 (카톡은 특정 사람 채팅방을 바로 열 수 없어 이름을 복사하고 앱을 열어요)
 function contactCell(m) {
   const tel = (m.phone || '').replace(/[^0-9+]/g, '');
   if (!tel) return h('span', { class: 'muted' }, '-');
@@ -145,7 +145,14 @@ function contactCell(m) {
     h('span', {}, m.phone),
     h('a', { class: 'chip call', href: 'tel:' + tel }, '📞 전화'),
     h('a', { class: 'chip', href: 'sms:' + tel }, '💬 문자'),
-    h('a', { class: 'chip kakao', href: 'kakaotalk://launch' }, '카톡'));
+    h('button', { class: 'chip kakao', onclick: () => openKakao(m.name) }, '카톡'));
+}
+
+// 이름을 복사하고 카톡을 연다(카톡 검색칸에 붙여넣어 찾는다). 복사가 안 돼도 카톡은 연다
+export async function openKakao(name, { copy = (t) => navigator.clipboard.writeText(t), go = (u) => { location.href = u; } } = {}) {
+  try { await copy(name); toast(`"${name}" 이름을 복사했어요. 카톡 검색칸에 붙여넣기 하세요`, 4000); }
+  catch { toast(`이름을 복사하지 못했어요. 카톡에서 "${name}" 님을 찾아 주세요`, 4000); }
+  go('kakaotalk://launch');
 }
 
 async function addOne(state, app) {

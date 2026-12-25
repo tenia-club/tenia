@@ -167,8 +167,8 @@ table.list tr.dim td { color: var(--muted); }
 .rest-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
 .ghost.small { font-size: 13px; padding: 4px 10px; min-height: 0; white-space: nowrap; }
 .contact { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.contact a.chip { display: inline-flex; align-items: center; border-radius: 10px; color: var(--ink); text-decoration: none; font-size: 13px; padding: 4px 10px; min-height: 0; }
-.contact a.kakao { background: #fee500; color: #191919; border-color: #fee500; }
+.contact .chip { display: inline-flex; align-items: center; border-radius: 10px; color: var(--ink); text-decoration: none; font-size: 13px; padding: 4px 10px; min-height: 0; }
+.contact .kakao { background: #fee500; color: #191919; border-color: #fee500; }
 /* 청백전 · 레벨별 */
 .side { display: inline-block; font-size: 11px; font-weight: 800; border-radius: 6px; padding: 1px 5px; margin-right: 4px; vertical-align: 1px; }
 .side-blue { background: #dbe8fb; color: #1d4f9c; }
