@@ -1,6 +1,6 @@
 // 내보내기: 주별 기록·누적 기록·대진표·게임비를 엑셀·구글 스프레드시트에서 여는 표(CSV)로
 import { weeklyStats, cumulativeStats, rankStats } from './stats.js';
-import { feeTotals, hasFees } from './fees.js';
+import { feeTotals, hasFees, feeOrder } from './fees.js';
 
 // 맨 앞 표시(BOM)가 있어야 엑셀에서 한글이 안 깨진다
 export function toCsv(lines) {
@@ -13,7 +13,7 @@ export function toCsv(lines) {
   return '\ufeff' + lines.map((l) => l.map(cell).join(',')).join('\r\n') + '\r\n';
 }
 
-const FEE_COLS = [['패', 'losses'], ['0패', 'loves'], ['게임비', 'game'], ['댓글지각', 'commentLate'], ['정모지각', 'meetingLate'], ['불참', 'noShow'], ['합계', 'total'], ['선납 넣음', 'prepayIn'], ['선납에서 뺌', 'fromPrepay'], ['미납', 'unpaid']];
+const FEE_COLS = [['패', 'losses'], ['0패', 'loves'], ['게임비', 'game'], ['댓글지각', 'commentLate'], ['정모지각', 'meetingLate'], ['불참', 'noShow'], ['게스트비', 'guestFee'], ['합계', 'total'], ['선납 넣음', 'prepayIn'], ['선납에서 뺌', 'fromPrepay'], ['미납', 'unpaid']];
 export function feeCsv(rows, nameOf) {
   return toCsv([['이름', ...FEE_COLS.map(([t]) => t), '선납 잔액'],
     ...rows.map((r) => [nameOf(r), ...FEE_COLS.map(([, k]) => r[k] || 0), r.memberId && (r.prepayIn || r.fromPrepay || r.balance) ? r.balance : '']),
@@ -63,7 +63,7 @@ export function exportCsv(what, period, state) {
   if (what === 'fees') {
     const p = feeTotals(sessionsFor(what, state), feeKind(period), state.members).find((x) => x.period === period);
     const nameOf = (r) => (r.memberId ? memberName(r.memberId) : r.guestName);
-    const people = [...(p?.people || [])].sort((a, b) => (!a.memberId) - (!b.memberId) || nameOf(a).localeCompare(nameOf(b), 'ko'));
+    const people = feeOrder(p?.people || [], nameOf);
     return feeCsv(people, nameOf);
   }
   const sessions = sessionsFor(what, state).filter((s) => s.date.startsWith(period));

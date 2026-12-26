@@ -94,7 +94,7 @@ async function mergeSession(mine, theirs, ask, sum) {
   for (const [pid, v] of Object.entries(other.lateFees || {})) if (here.has(pid)) {
     const cur = out.lateFees?.[pid] || {};
     const next = { ...cur };
-    for (const [k, on] of Object.entries(v || {})) if (on) next[k] = on;
+    for (const [k, on] of Object.entries(v || {})) if (on || (k === 'guest' && cur.guest === undefined)) next[k] = on; // 게스트비는 뺀 표시(false)도 남긴다
     if (JSON.stringify(next) !== JSON.stringify(cur)) out.lateFees = { ...(out.lateFees || {}), [pid]: next };
   }
   if (JSON.stringify(out) === JSON.stringify(mine)) return mine;

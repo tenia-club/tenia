@@ -1,18 +1,23 @@
-// 게임비: 패당 1,000원, 0패(6:0으로 짐)는 5,000원 추가(=6,000원), 댓글지각 3,000원, 정모지각 3,000원, 참가했다가 불참 3,000원
-export const FEES = { loss: 1000, love: 6000, commentLate: 3000, meetingLate: 3000, noShow: 3000 };
+// 게임비: 패당 1,000원, 0패(6:0으로 짐)는 5,000원 추가(=6,000원), 댓글지각 3,000원, 정모지각 3,000원, 참가했다가 불참 3,000원, 게스트비 5,000원
+export const FEES = { loss: 1000, love: 6000, commentLate: 3000, meetingLate: 3000, noShow: 3000, guest: 5000 };
+// 게스트비를 자동으로 붙이기 시작한 날. 그 전 모임은 이미 정산해서 눌러 넣은 것만 센다
+export const GUEST_FEE_FROM = '2026-12-26';
+// 게스트비를 내는지: 회원과 불참한 게스트는 없음. 직접 넣거나 뺀 값(lateFees[pid].guest)이 자동보다 우선
+export const guestFeeAuto = (session) => session.date >= GUEST_FEE_FROM;
+const hasGuestFee = (session, a) => !a.memberId && !a.absent && (session.lateFees?.[a.pid]?.guest ?? guestFeeAuto(session));
 
 const keyOf = (a) => (a.memberId ? a.memberId : 'guest:' + a.guestName);
 
-// 한 모임의 사람별 게임비. session.lateFees = { pid: { comment: bool, meeting: bool } }, session.feePaid = { pid: true } (낸 사람)
+// 한 모임의 사람별 게임비. session.lateFees = { pid: { comment: bool, meeting: bool, guest: bool } }, session.feePaid = { pid: true } (낸 사람)
 export function sessionFees(session) {
   const rows = new Map();
   const row = (a) => {
     const key = keyOf(a);
-    if (!rows.has(key)) rows.set(key, { key, memberId: a.memberId || null, guestName: a.memberId ? null : a.guestName, losses: 0, loves: 0, game: 0, commentLate: 0, meetingLate: 0, noShow: 0, total: 0 });
+    if (!rows.has(key)) rows.set(key, { key, memberId: a.memberId || null, guestName: a.memberId ? null : a.guestName, losses: 0, loves: 0, game: 0, commentLate: 0, meetingLate: 0, noShow: 0, guestFee: 0, total: 0 });
     return rows.get(key);
   };
   const byPid = new Map(session.attendees.map((a) => [a.pid, a]));
-  session.attendees.forEach((a) => { const x = row(a); if (a.absent) x.noShow += FEES.noShow; });
+  session.attendees.forEach((a) => { const x = row(a); if (a.absent) x.noShow += FEES.noShow; if (hasGuestFee(session, a)) x.guestFee += FEES.guest; });
   for (const r of session.rounds || []) for (const m of r.matches) {
     if (!m.score || m.score.a === m.score.b) continue;
     const [loser, lg] = m.score.a < m.score.b ? [m.a, m.score.a] : [m.b, m.score.b];
@@ -33,7 +38,7 @@ export function sessionFees(session) {
   }
   const paidKeys = new Set(Object.entries(session.feePaid || {}).filter(([, v]) => v).map(([pid]) => byPid.get(pid)).filter(Boolean).map(keyOf));
   for (const x of rows.values()) {
-    x.total = x.game + x.commentLate + x.meetingLate + x.noShow;
+    x.total = x.game + x.commentLate + x.meetingLate + x.noShow + x.guestFee;
     x.paid = paidKeys.has(x.key);
     x.unpaid = x.paid ? 0 : x.total;
   }
@@ -47,11 +52,11 @@ export function periodKey(date, kind) {
 // 기간(일·월·연)별 합계: [{ period, people: [...], total, unpaid }] 과거 순서
 // members를 주면 선납(member.prepay = [{ date, amount }]): 잔액 = 선납 − 그 뒤 모임 게임비(마이너스면 그만큼 낼 돈).
 // 직접 낸 날(feePaid)은 빼지 않는다. 사람 줄에 prepayIn(그 기간에 넣은 선납)·fromPrepay(차감)·balance(기간 끝 잔액)
-const SUM = ['losses', 'loves', 'game', 'commentLate', 'meetingLate', 'noShow', 'total', 'unpaid', 'fromPrepay', 'prepayIn'];
+const SUM = ['losses', 'loves', 'game', 'commentLate', 'meetingLate', 'noShow', 'guestFee', 'total', 'unpaid', 'fromPrepay', 'prepayIn'];
 export function feeTotals(sessions, kind, members = []) {
   const map = new Map();
   const balance = new Map();
-  const blank = (key, memberId, guestName) => ({ key, memberId, guestName, losses: 0, loves: 0, game: 0, commentLate: 0, meetingLate: 0, noShow: 0, total: 0, paid: false, unpaid: 0, fromPrepay: 0, prepayIn: 0, balance: 0 });
+  const blank = (key, memberId, guestName) => ({ key, memberId, guestName, losses: 0, loves: 0, game: 0, commentLate: 0, meetingLate: 0, noShow: 0, guestFee: 0, total: 0, paid: false, unpaid: 0, fromPrepay: 0, prepayIn: 0, balance: 0 });
   const personIn = (period, key, memberId = key, guestName = null) => {
     if (!map.has(period)) map.set(period, new Map());
     const people = map.get(period);
@@ -105,9 +110,12 @@ export function prepayBalances(sessions, members) {
   return out;
 }
 
+// 표 순서: 게임비(진 경기) 많은 순, 같으면 가나다순. 게스트도 같은 기준
+export const feeOrder = (people, nameOf) => [...people].sort((a, b) => b.game - a.game || nameOf(a).localeCompare(nameOf(b), 'ko'));
+
 // 카톡 등으로 보낼 글
 const won = (n) => n.toLocaleString('ko-KR') + '원';
-const detail = (r) => [r.losses ? `${r.losses}패` : '', r.loves ? `0패 ${r.loves}` : '', r.commentLate ? '댓글지각' : '', r.meetingLate ? '정모지각' : '', r.noShow ? '불참' : ''].filter(Boolean).join(' · ');
+const detail = (r) => [r.losses ? `${r.losses}패` : '', r.loves ? `0패 ${r.loves}` : '', r.commentLate ? '댓글지각' : '', r.meetingLate ? '정모지각' : '', r.noShow ? '불참' : '', r.guestFee ? '게스트비' : ''].filter(Boolean).join(' · ');
 export function feeMessage(title, rows, nameOf) {
   const paid = rows.filter((r) => r.total > 0);
   const total = paid.reduce((n, r) => n + r.total, 0);
@@ -119,6 +127,7 @@ export function personFeeMessage(title, r, name) {
   if (r.commentLate) lines.push(`- 댓글지각 ${won(r.commentLate)}`);
   if (r.meetingLate) lines.push(`- 정모지각 ${won(r.meetingLate)}`);
   if (r.noShow) lines.push(`- 불참 ${won(r.noShow)}`);
+  if (r.guestFee) lines.push(`- 게스트비 ${won(r.guestFee)}`);
   if (r.fromPrepay) lines.push(`- 선납 잔액 ${won(r.balance || 0)} (선납 − 게임비)`, r.balance < 0 ? `→ 낼 돈 ${won(-r.balance)}` : '→ 낼 돈 없음');
   return lines.join('\n');
 }

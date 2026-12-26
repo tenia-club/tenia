@@ -1,13 +1,13 @@
 import { test, eq } from './harness.js';
 import { feeCsv } from '../js/core/export.js';
-import { FEES, sessionFees, feeTotals, periodKey } from '../js/core/fees.js';
+import { FEES, feeOrder, sessionFees, feeTotals, periodKey } from '../js/core/fees.js';
 
 const S = (date, matches, extra = {}) => ({ id: 's_' + date, date, attendees: [
   { pid: 'm1', memberId: 'm1' }, { pid: 'm2', memberId: 'm2' }, { pid: 'm3', memberId: 'm3' }, { pid: 'g1', memberId: null, guestName: '김민수G' }],
   rounds: [{ matches }], ...extra });
 const M = (a, b, sa, sb) => ({ a, b, score: sa == null ? null : { a: sa, b: sb } });
 
-test('요금표', () => eq(FEES, { loss: 1000, love: 6000, commentLate: 3000, meetingLate: 3000, noShow: 3000 }));
+test('요금표', () => eq(FEES, { loss: 1000, love: 6000, commentLate: 3000, meetingLate: 3000, noShow: 3000, guest: 5000 }));
 test('지면 1,000원, 이기면 0원', () => {
   const r = sessionFees(S('2026-12-19', [M(['m1', 'm2'], ['m3', 'g1'], 6, 4)]));
   eq(r.find((x) => x.key === 'm3').game, 1000); eq(r.find((x) => x.key === 'm1').game, 0);
@@ -29,7 +29,7 @@ test('월별 합계: 사람별·전체', () => {
   const t = feeTotals(ss, 'month');
   eq(t.map((p) => p.period), ['2026-11', '2026-12']);
   const dec = t[1];
-  eq(dec.people.find((x) => x.key === 'm3'), { key: 'm3', memberId: 'm3', guestName: null, losses: 1, loves: 1, game: 6000, commentLate: 0, meetingLate: 3000, noShow: 0, total: 9000, paid: false, unpaid: 9000, fromPrepay: 0, prepayIn: 0, balance: 0 });
+  eq(dec.people.find((x) => x.key === 'm3'), { key: 'm3', memberId: 'm3', guestName: null, losses: 1, loves: 1, game: 6000, commentLate: 0, meetingLate: 3000, noShow: 0, guestFee: 0, total: 9000, paid: false, unpaid: 9000, fromPrepay: 0, prepayIn: 0, balance: 0 });
   eq(dec.total, 6000 + 6000 + 1000 + 1000 + 3000);
 });
 
@@ -108,9 +108,26 @@ test('엑셀로 내보내기: 금액은 숫자, 합계 줄, 한글 표시, 특�
   const names = { m1: '가,나', m2: '=1+1', m3: '박"세' };
   const csv = feeCsv(p.people, (r) => names[r.memberId] || r.guestName);
   eq(csv[0], '\ufeff'); const L = csv.slice(1).trimEnd().split('\r\n');
-  eq(L[0], '이름,패,0패,게임비,댓글지각,정모지각,불참,합계,선납 넣음,선납에서 뺌,미납,선납 잔액');
-  eq(L.find((x) => x.startsWith('"가,나"')), '"가,나",0,0,0,3000,0,0,3000,0,0,3000,');
-  eq(L.find((x) => x.startsWith('"박""세"')), '"박""세",1,1,6000,0,0,0,6000,10000,6000,0,4000');
+  eq(L[0], '이름,패,0패,게임비,댓글지각,정모지각,불참,게스트비,합계,선납 넣음,선납에서 뺌,미납,선납 잔액');
+  eq(L.find((x) => x.startsWith('"가,나"')), '"가,나",0,0,0,3000,0,0,0,3000,0,0,3000,');
+  eq(L.find((x) => x.startsWith('"박""세"')), '"박""세",1,1,6000,0,0,0,0,6000,10000,6000,0,4000');
   eq(L.some((x) => x.startsWith("'=1+1,")), true);
-  eq(L[L.length - 1], '합계,2,2,12000,3000,0,0,15000,10000,6000,9000,');
+  eq(L[L.length - 1], '합계,2,2,12000,3000,0,0,0,15000,10000,6000,9000,');
+});
+
+// 게스트비
+const gFee = (s) => { const x = sessionFees(s).find((r) => r.key === 'guest:김민수G'); return [x.guestFee, x.total]; };
+test('게스트비: 12-26부터 게스트에게만 자동 5,000원, 진 게임비와 따로 더함', () => {
+  const s = S('2026-12-26', [M(['m1', 'm2'], ['m3', 'g1'], 6, 4)]);
+  eq(gFee(s), [5000, 6000]); eq(sessionFees(s).filter((x) => x.memberId).every((x) => x.guestFee === 0), true);
+});
+test('게스트비: 그 전 모임은 자동으로 안 붙고, 직접 넣으면 붙음', () => {
+  eq(gFee(S('2026-12-19', [])), [0, 0]); eq(gFee(S('2026-12-19', [], { lateFees: { g1: { guest: true } } })), [5000, 5000]);
+});
+test('게스트비: 직접 빼면 0, 지각비는 그대로', () => eq(gFee(S('2026-12-26', [], { lateFees: { g1: { guest: false, comment: true } } })), [0, 3000]));
+test('게스트비: 불참한 게스트는 불참비만', () => { const s = S('2026-12-26', []); s.attendees[3].absent = true; eq(gFee(s), [0, 3000]); });
+test('게스트비: 월별 합계와 미납에 포함', () => { const p = feeTotals([S('2026-12-26', []), S('2027-01-02', [])], 'year'); eq(p.map((x) => [x.total, x.unpaid]), [[5000, 5000], [5000, 5000]]); });
+test('게임비 표 순서: 게임비 많은 순, 같으면 가나다, 게스트도 섞임', () => {
+  const p = [{ n: '나', game: 1000, total: 9000 }, { n: '손님', game: 6000 }, { n: '가', game: 1000 }, { n: '다', game: 0, total: 5000 }];
+  eq(feeOrder(p, (r) => r.n).map((r) => r.n), ['손님', '가', '나', '다']);
 });
