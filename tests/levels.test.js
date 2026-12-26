@@ -58,4 +58,19 @@ test('레벨전 순위: 레벨 A→B→C, 같은 레벨은 수기순위 높은 �
   ['a9', 'b2', 'b5', 'by', 'bx', 'c1']));
 test('AB전 나누기: 위 절반 A조, 홀수면 A조가 1명 많음', () => eq(splitAB(['p1', 'p2', 'p3', 'p4', 'p5']), { p1: 'A', p2: 'A', p3: 'A', p4: 'B', p5: 'B' }));
 test('AB전 나누기: 정해진 조는 지키고 새로 온 사람만 순위로 끼워 넣음', () => eq(splitAB(['n1', 'p1', 'p2', 'n2', 'p3', 'p4', 'n3'], { p1: 'A', p2: 'A', p3: 'B', p4: 'B' }), { n1: 'A', p1: 'A', p2: 'A', n2: 'B', p3: 'B', p4: 'B', n3: 'B' }));
-test('AB전 결과는 승급·강등에 영향 없음', () => eq(memberLevels(members, [{ ...L1, mode: 'ab' }], '2026-12-26'), { a: 'B', b: 'B', c: 'B', d: 'B' }));
+// AB전 승강: a·b는 B조, c·d는 A조. a 2승(B조 최다승), d 2패(A조 최다패)
+const AB1 = { ...sB, id: 'x1', date: '2026-12-19', mode: 'ab', grades: { a: 'B', b: 'B', c: 'A', d: 'A' } };
+test('AB전: B조 최다승만 승급, A조 최다패만 강등', () => eq(autoMoves(AB1, AB1.grades, {}), { A: { up: null, down: 'd' }, B: { up: 'a', down: null }, C: { up: null, down: null } }));
+test('AB전 결과가 다음부터 A·B·C 레벨에 반영', () => {
+  eq(memberLevels(members, [AB1], '2026-12-19'), { a: 'B', b: 'B', c: 'B', d: 'B' });
+  eq(memberLevels(members, [AB1], '2026-12-26'), { a: 'A', b: 'B', c: 'B', d: 'C' });
+});
+test('AB전: 회원 레벨에서 한 단계만, A 위·C 아래로는 안 감', () => {
+  const lvOf = (a, d) => { const r = memberLevels([{ id: 'a', levelBase: a }, { id: 'd', levelBase: d }], [AB1], '2026-12-26'); return r.a + r.d; };
+  eq([lvOf('C', 'A'), lvOf('A', 'C')], ['BB', 'AC']);
+});
+test('AB전: 수기로 바꾼 승급·강등 반영, ABC전 때 남은 칸은 무시', () => {
+  const s = { ...AB1, levelMoves: { A: { down: 'none' }, B: { up: 'b', down: 'a' }, C: { up: 'c' } } };
+  eq(memberLevels(members, [s], '2026-12-26'), { a: 'B', b: 'A', c: 'B', d: 'B' });
+});
+test('AB전 다음 ABC전까지 이어서 반영', () => eq(memberLevels(members, [{ ...L1, id: 's2', date: '2026-12-26' }, AB1], '2027-01-02').a, 'A'));

@@ -246,6 +246,7 @@ p.small { font-size: 12px; }
 
 /* 레벨전 승급·강등: 코트별 가로 배치, 승급 파랑·강등 빨강 */
 .lv-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 6px 0 8px; }
+.lv-grid.two { grid-template-columns: repeat(2, 1fr); }
 .lv-col { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 12px; background: #f7fbfc; border: 1px solid #d9eaf0; }
 .lv-col .lv-court { font-size: 17px; }
 .lv-cell { min-height: 74px; padding: 8px 12px; border-width: 2px; }
@@ -700,3 +701,23 @@ body { letter-spacing: 0; }
   .court:not(:has(.score-pad)) .match-row .team .slot { font-size: 17px; letter-spacing: 0; padding: 2px 0; white-space: nowrap; }
   .court:not(:has(.score-pad)) .vs span { font-size: 11px; padding: 1px 5px; }
 }
+/* 승급·강등 칸: 글자를 크게, 그 아래 이름과 승패·점수 */
+.lv-cell, .lv-cell.none, .lv-cell:not(.none) { grid-template-columns: 1fr; align-content: center; gap: 6px; min-height: 118px; }
+.lv-cell .lv-kind { display: block; text-align: left; font-size: 26px; line-height: 1.1; white-space: nowrap; }
+.lv-cell.up .lv-kind { color: #23794a; } .lv-cell.down .lv-kind { color: var(--bad); }
+.lv-cell.none .lv-kind { color: #a3b1b8; }
+.lv-cell .lv-who small { font-size: 17px; white-space: normal; }
+@media (max-width: 600px) { .lv-cell .lv-kind { font-size: 22px; } .lv-who b, .day-row .lv-cell .lv-who b { font-size: 24px; letter-spacing: 0; } .lv-cell .lv-who small { font-size: 15px; } }
+/* 승급은 진한 초록, 강등은 빨강 바탕에 흰 글자 */
+.lv-cell.up:not(.none) { background: #1f7a4a; border-color: #1f7a4a; }
+.lv-cell.down:not(.none) { background: #c4455a; border-color: #c4455a; }
+.lv-cell.up:not(.none) .lv-kind { color: #c9f2d8; }
+.lv-cell.down:not(.none) .lv-kind { color: #ffe3e8; }
+.lv-cell:not(.none) .lv-who b, .day-row .lv-cell:not(.none) .lv-who b { color: #fff; font-size: 34px; }
+.lv-cell.up:not(.none) .lv-who b, .lv-cell.down:not(.none) .lv-who b { color: #fff; }
+.lv-cell.up:not(.none) .lv-who small { color: #e2f8ea; }
+.lv-cell.down:not(.none) .lv-who small { color: #fff; }
+/* 수기로 바꾼 칸의 점선이 진한 바탕에서도 보이게 */
+.lv-cell.up.manual:not(.none) { border-color: #a9e6c1; }
+.lv-cell.down.manual:not(.none) { border-color: #ffc9d2; }
+@media (max-width: 600px) { .lv-cell:not(.none) .lv-who b, .day-row .lv-cell:not(.none) .lv-who b { font-size: 28px; } }

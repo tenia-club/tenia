@@ -7,7 +7,7 @@ import { validateScore } from '../core/score.js';
 import { cumulativeStats } from '../core/stats.js';
 import { rankMembers, gradesFromRanking, basisFor } from '../core/ranking.js';
 import { guestRoster, memberStatus, isFemale } from '../core/roster.js';
-import { dayRecord, autoMoves, finalMoves, memberLevels, hasGroups, levelOrder, splitAB } from '../core/levels.js';
+import { dayRecord, autoMoves, finalMoves, memberLevels, hasGroups, levelOrder, splitAB, canMove } from '../core/levels.js';
 import { DEFAULT_CELLS, newSession, pickCurrentSession, applySlotPick, remapRounds, setAttendeeTime, applyExclusions, carryExclusions, toggleExclusion, orientTeams, cancelMatch, restoreMatch, setCourtOff, setManual, startManual, seatManual } from '../core/session-ops.js';
 
 // ── 모임(세션) ─────────────────────────────────────
@@ -28,7 +28,7 @@ function gradeContext(session, state) {
 // 레벨전 회원 레벨: 처음엔 첫 레벨전 시점의 등급(또는 회원명단에서 정한 기본 레벨),
 // 그 뒤로는 앞선 레벨별 모임의 승급·강등을 차례로 반영
 export function levelsFor(session, state) {
-  const first = [...state.sessions.filter((x) => x.mode === 'level').map((x) => x.date), session.date].sort()[0];
+  const first = [...state.sessions.filter((x) => hasGroups(x.mode)).map((x) => x.date), session.date].sort()[0];
   const fallback = gradeContext({ id: null, date: first, mode: 'level' }, state).grades;
   return memberLevels(state.members, state.sessions.filter((x) => x.id !== session.id), session.date, fallback);
 }
@@ -102,7 +102,7 @@ export async function render(root, state, app) {
   if (s.mode === 'team') root.append(teamBoard(s));
   s.rounds.forEach((r, ri) => root.append(roundView(s, r, ri, ri === nowIdx, ctxBase, state, app, nameOf)));
   const dayPanel = todayPanel(s, nameOf);
-  if (s.mode === 'level') root.append(h('div', { class: 'day-row' }, levelPanel(s, state, app, nameOf), dayPanel));
+  if (hasGroups(s.mode)) root.append(h('div', { class: 'day-row' }, levelPanel(s, state, app, nameOf), dayPanel));
   else if (dayPanel) root.append(dayPanel);
   if (nowIdx >= 0 && nowIdx < s.rounds.length && state.scrolledFor !== s.id) {
     state.scrolledFor = s.id;
@@ -703,22 +703,24 @@ function levelPanel(s, state, app, nameOf) {
   const years = Object.fromEntries(state.members.filter((m) => m.birthYear).map((m) => [m.id, m.birthYear]));
   const auto = autoMoves(s, levelOf, years);
   const fin = finalMoves(s, levelOf, years);
+  const ab = s.mode === 'ab';
+  const LS = ab ? ['A', 'B'] : LV;
   const rec = dayRecord(s);
   const recText = (pid) => { const r = rec.get(pid); return r ? `${r.wins}승 ${r.losses}패 · ${ptsText(r.diff)}` : ''; };
   const cell = (L, kind) => {
-    if ((L === 'A' && kind === 'up') || (L === 'C' && kind === 'down')) return h('div', { class: 'lv-cell none ' + kind },
-      h('span', { class: 'lv-kind' }, h('em', {}, '—'), h('small', {}, kind === 'up' ? '▲ 승급' : '▼ 강등')), h('span', { class: 'lv-who' }, h('small', {}, kind === 'up' ? '맨 위 조' : '맨 아래 조')));
+    if (!canMove(s.mode, L, kind)) return h('div', { class: 'lv-cell none ' + kind },
+      h('span', { class: 'lv-kind' }, kind === 'up' ? '▲ 승급' : '▼ 강등'), h('span', { class: 'lv-who' }, h('small', {}, kind === 'up' ? '맨 위 조' : '맨 아래 조')));
     const manual = s.levelMoves?.[L]?.[kind] !== undefined;
     const pid = fin[L][kind];
     return h('button', { class: 'lv-cell ' + kind + (manual ? ' manual' : ''), onclick: () => pickMove(s, L, kind, levelOf, auto, recText, nameOf, app) },
-      h('span', { class: 'lv-kind' }, h('em', {}, `${LV[LV.indexOf(L) + (kind === 'up' ? -1 : 1)]}조`), h('small', {}, kind === 'up' ? '▲ 승급' : '▼ 강등')),
-      h('span', { class: 'lv-who' }, h('b', {}, pid ? nameOf(pid) : '없음'), h('small', {}, (pid ? (recText(pid) || '경기 없음') + ' · ' : '') + (manual ? '수기' : '자동'))));
+      h('span', { class: 'lv-kind' }, kind === 'up' ? '▲ 승급' : '▼ 강등'),
+      h('span', { class: 'lv-who' }, h('b', {}, pid ? nameOf(pid) : '없음'), pid ? h('small', {}, recText(pid) || '경기 없음') : null));
   };
   return h('div', { class: 'panel level-moves' },
     h('div', { class: 'panel-head' }, h('h2', {}, '승급 · 강등'), h('span', { class: 'muted edit-hint' }, '다음 레벨전부터 자동으로 반영돼요. 눌러서 직접 바꿀 수 있어요')),
-    h('div', { class: 'lv-grid' }, ...LV.map((L, i) => h('div', { class: 'lv-col' },
-      h('div', { class: 'lv-court' }, h('b', {}, `${i + 1}코트`), h('span', { class: 'tag group' }, `${L}조`)), cell(L, 'up'), cell(L, 'down')))),
-    h('p', { class: 'muted small' }, '최다승은 한 레벨 위로, 최다패는 한 레벨 아래로. 같으면 승점(딴 게임 − 잃은 게임), 그래도 같으면 승급은 나이 많은 사람·강등은 나이 어린 사람(회원명단의 출생연도). 게스트는 대상이 아니에요.'));
+    h('div', { class: 'lv-grid' + (ab ? ' two' : '') }, ...LS.map((L, i) => h('div', { class: 'lv-col' },
+      h('div', { class: 'lv-court' }, ab ? null : h('b', {}, `${i + 1}코트`), h('span', { class: 'tag group' }, `${L}조`)), cell(L, 'up'), cell(L, 'down')))),
+    h('p', { class: 'muted small' }, (ab ? 'B조 최다승은 A·B·C 레벨이 한 단계 위로, A조 최다패는 한 단계 아래로. ABC전에도 반영되고, 다음 AB전 조는 바뀐 레벨 순위로 다시 반씩 나눠요. ' : '최다승은 한 레벨 위로, 최다패는 한 레벨 아래로. ') + '같으면 승점(딴 게임 − 잃은 게임), 그래도 같으면 승급은 나이 많은 사람·강등은 나이 어린 사람(회원명단의 출생연도). 게스트는 대상이 아니에요.'));
 }
 
 async function pickMove(s, L, kind, levelOf, auto, recText, nameOf, app) {
@@ -745,7 +747,7 @@ async function pickMove(s, L, kind, levelOf, auto, recText, nameOf, app) {
 // ── 오늘의 기록: 최다승·최다패·0패(6:0) 경기 — 점수에서 자동으로 ──
 function todayPanel(s, nameOf) {
   const scored = s.rounds.flatMap((r, ri) => r.matches.filter((m) => m.score).map((m) => ({ m, ri })));
-  if (!scored.length && s.mode !== 'level') return null;
+  if (!scored.length && !hasGroups(s.mode)) return null;
   const rec = [...dayRecord(s)].filter(([, r]) => r.wins + r.losses);
   const top = (key) => { const max = Math.max(0, ...rec.map(([, r]) => r[key])); return max ? rec.filter(([, r]) => r[key] === max).sort((a, b) => (key === 'wins' ? b[1].diff - a[1].diff : a[1].diff - b[1].diff)) : []; };
   const who = (list, key) => list.length ? list.map(([pid, r]) => h('div', { class: 'td-person' }, h('b', {}, nameOf(pid)), h('small', {}, `${r.wins}승 ${r.losses}패 · ${ptsText(r.diff)}`))) : h('span', { class: 'muted' }, '아직 없어요');
