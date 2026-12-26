@@ -7,7 +7,7 @@ import { validateScore } from '../core/score.js';
 import { cumulativeStats } from '../core/stats.js';
 import { rankMembers, gradesFromRanking, basisFor } from '../core/ranking.js';
 import { guestRoster, memberStatus, isFemale } from '../core/roster.js';
-import { dayRecord, autoMoves, finalMoves, memberLevels, hasGroups, levelOrder, splitAB, canMove } from '../core/levels.js';
+import { dayRecord, autoMoves, finalMoves, memberLevels, hasGroups, levelOrder, splitAB, canMove, byBest, byWorst } from '../core/levels.js';
 import { DEFAULT_CELLS, newSession, pickCurrentSession, applySlotPick, remapRounds, setAttendeeTime, applyExclusions, carryExclusions, toggleExclusion, orientTeams, cancelMatch, restoreMatch, setCourtOff, setManual, startManual, seatManual } from '../core/session-ops.js';
 
 // ── 모임(세션) ─────────────────────────────────────
@@ -720,16 +720,17 @@ function levelPanel(s, state, app, nameOf) {
     h('div', { class: 'panel-head' }, h('h2', {}, '승급 · 강등'), h('span', { class: 'muted edit-hint' }, '다음 레벨전부터 자동으로 반영돼요. 눌러서 직접 바꿀 수 있어요')),
     h('div', { class: 'lv-grid' + (ab ? ' two' : '') }, ...LS.map((L, i) => h('div', { class: 'lv-col' },
       h('div', { class: 'lv-court' }, ab ? null : h('b', {}, `${i + 1}코트`), h('span', { class: 'tag group' }, `${L}조`)), cell(L, 'up'), cell(L, 'down')))),
-    h('p', { class: 'muted small' }, (ab ? 'B조 최다승은 A·B·C 레벨이 한 단계 위로, A조 최다패는 한 단계 아래로. ABC전에도 반영되고, 다음 AB전 조는 바뀐 레벨 순위로 다시 반씩 나눠요. ' : '최다승은 한 레벨 위로, 최다패는 한 레벨 아래로. ') + '같으면 승점(딴 게임 − 잃은 게임), 그래도 같으면 승급은 나이 많은 사람·강등은 나이 어린 사람(회원명단의 출생연도). 게스트는 대상이 아니에요.'));
+    h('p', { class: 'muted small' }, (ab ? 'B조 최다승은 A·B·C 레벨이 한 단계 위로, A조 최다패는 한 단계 아래로. ABC전에도 반영되고, 다음 AB전 조는 바뀐 레벨 순위로 다시 반씩 나눠요. ' : '최다승은 한 레벨 위로, 최다패는 한 레벨 아래로. ') + '승패가 먼저이고, 승패가 같으면 승점(딴 게임 − 잃은 게임), 그래도 같으면 승급은 나이 많은 사람·강등은 나이 어린 사람(회원명단의 출생연도). 게스트는 대상이 아니에요.'));
 }
 
 async function pickMove(s, L, kind, levelOf, auto, recText, nameOf, app) {
   const rec = dayRecord(s);
   const z = { wins: 0, losses: 0, diff: 0 };
   const r = (pid) => rec.get(pid) || z;
-  // 승급은 승점 높은 순, 강등은 승점 낮은 순
+  // 승패가 먼저, 승패가 같으면 승점. 경기 없는 사람은 맨 뒤
+  const none = (pid) => (r(pid).wins + r(pid).losses ? 0 : 1);
   const people = s.attendees.filter((a) => a.memberId && !a.absent && levelOf[a.pid] === L)
-    .sort((x, y) => kind === 'up' ? r(y.pid).diff - r(x.pid).diff || r(y.pid).wins - r(x.pid).wins : r(x.pid).diff - r(y.pid).diff || r(y.pid).losses - r(x.pid).losses);
+    .sort((x, y) => none(x.pid) - none(y.pid) || (kind === 'up' ? byBest : byWorst)(r(x.pid), r(y.pid)));
   const a = auto[L][kind];
   const two = (name, sub) => [h('b', { class: 'opt-name' }, name), sub ? h('small', { class: 'opt-sub' }, sub) : null];
   const v = await pickOption({ title: `${L}조 ${kind === 'up' ? '승급' : '강등'}`, columns: 3, options: [
@@ -749,7 +750,7 @@ function todayPanel(s, nameOf) {
   const scored = s.rounds.flatMap((r, ri) => r.matches.filter((m) => m.score).map((m) => ({ m, ri })));
   if (!scored.length && !hasGroups(s.mode)) return null;
   const rec = [...dayRecord(s)].filter(([, r]) => r.wins + r.losses);
-  const top = (key) => { const max = Math.max(0, ...rec.map(([, r]) => r[key])); return max ? rec.filter(([, r]) => r[key] === max).sort((a, b) => (key === 'wins' ? b[1].diff - a[1].diff : a[1].diff - b[1].diff)) : []; };
+  const top = (key) => { const max = Math.max(0, ...rec.map(([, r]) => r[key])); return max ? rec.filter(([, r]) => r[key] === max).sort((a, b) => (key === 'wins' ? byBest : byWorst)(a[1], b[1])) : []; };
   const who = (list, key) => list.length ? list.map(([pid, r]) => h('div', { class: 'td-person' }, h('b', {}, nameOf(pid)), h('small', {}, `${r.wins}승 ${r.losses}패 · ${ptsText(r.diff)}`))) : h('span', { class: 'muted' }, '아직 없어요');
   const bagels = scored.filter(({ m }) => m.score.a === 0 || m.score.b === 0).map(({ m, ri }) => {
     const winA = m.score.a > m.score.b;

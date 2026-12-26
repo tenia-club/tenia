@@ -1,5 +1,5 @@
 import { test, eq } from './harness.js';
-import { dayRecord, autoMoves, finalMoves, memberLevels, levelOrder, splitAB } from '../js/core/levels.js';
+import { dayRecord, autoMoves, finalMoves, byBest, byWorst, memberLevels, levelOrder, splitAB } from '../js/core/levels.js';
 
 const M = (a, b, sa, sb, group) => ({ a, b, score: sa == null ? null : { a: sa, b: sb }, group });
 const att = (ids) => ids.map((id) => ({ pid: id, memberId: id }));
@@ -26,6 +26,15 @@ test('최다승 같으면 득실로도 같으면 나이 많은 사람 승급', (
 test('최다패 같으면 나이 어린 사람 강등', () => eq(autoMoves(sTie, lv, { b: 1990, d: 1975 }).B.down, 'b'));
 const sDiff = { attendees: att(['a', 'b', 'c', 'd']), rounds: [{ matches: [M(['a', 'b'], ['c', 'd'], 6, 0, 'B'), M(['a', 'c'], ['b', 'd'], 6, 5, 'B')] }] };
 test('최다승 같으면 득실 높은 사람 승급', () => eq(autoMoves(sDiff, lv, {}).B, { up: 'a', down: 'd' }));
+// 승패가 승점보다 먼저
+const R = (wins, losses, diff) => ({ wins, losses, diff });
+test('최다승 순서: 승 → 패 적은 → 승점', () => eq([R(3, 2, 20), R(4, 1, 2), R(4, 0, 1), R(4, 1, 9)].sort(byBest).map((x) => [x.wins, x.losses, x.diff].join()), ['4,0,1', '4,1,9', '4,1,2', '3,2,20']));
+test('최다패 순서: 패 → 승 적은 → 승점', () => eq([R(2, 3, -20), R(1, 4, -15), R(0, 4, -5), R(1, 4, -18)].sort(byWorst).map((x) => [x.wins, x.losses, x.diff].join()), ['0,4,-5', '1,4,-18', '1,4,-15', '2,3,-20']));
+// a·b 1패씩: a는 1승이고 크게 짐(승점 -5), b는 0승이고 조금 짐(승점 -1) → 승패가 나쁜 b가 강등
+test('강등: 승점이 더 나빠도 승패가 먼저', () => {
+  const s = { attendees: [...att(['a', 'b']), ...['g1', 'g2', 'g3'].map((pid) => ({ pid, memberId: null }))], rounds: [{ matches: [M(['a', 'g1'], ['g2', 'g3'], 0, 6), M(['a', 'g1'], ['g2', 'g3'], 6, 5), M(['b', 'g1'], ['g2', 'g3'], 5, 6)] }] };
+  eq(autoMoves(s, { a: 'A', b: 'A' }, {}).A.down, 'b');
+});
 test('게스트는 승급·강등 대상이 아님', () => {
   const s = { attendees: [...att(['a', 'b', 'c']), { pid: 'g', memberId: null, guestName: 'xG' }], rounds: [{ matches: [M(['g', 'b'], ['c', 'a'], 6, 2, 'B')] }] };
   const r = autoMoves(s, { ...lv, g: 'B' }, {}).B; eq([r.up, r.down].includes('g'), false);

@@ -43,7 +43,7 @@ test('checkRound: 같은 사람 두 번 → block', () => ok(checkRound(rd([[['p
 test('checkRound: 늦참자 이른 라운드 → block', () => { const ctx = { ...ctxBase, avail: { ...ctxBase.avail, p1: availableRounds({ arrive: '14:00' }, T6) } }; ok(checkRound(rd([[['p0', 'p1'], ['p3', 'p4']]], 0), ctx).some(i => i.code === 'UNAVAILABLE' && i.block)); });
 const acRound = rd([[['p0', 'p2'], ['p3', 'p5']]]);  // A·C vs A·C
 test('checkRound: A·C vs A·C 경고(막지 않음)', () => ok(checkRound(acRound, ctxBase).some(i => i.code === 'AC_VS_AC' && !i.block)));
-test('checkRound: 실력 차 큼', () => ok(checkRound(rd([[['p0', 'p3'], ['p2', 'p5']]]), ctxBase).some(i => i.code === 'SKILL_GAP' && i.label === '실력 차 큼')));
+test('checkRound: 실력 차가 커도 알림을 띄우지 않음', () => ok(!checkRound(rd([[['p0', 'p3'], ['p2', 'p5']]]), ctxBase).some(i => i.label.includes('실력 차'))));
 test('checkRound: 같은 파트너 반복', () => ok(checkRound(rd([[['p0', 'p1'], ['p3', 'p4']]]), { ...ctxBase, earlierRounds: [rd([[['p1', 'p0'], ['p6', 'p7']]], 0)] }).some(i => i.code === 'PARTNER_REPEAT')));
 test('checkRound: 혼복 조건 아님', () => ok(checkRound(rd([[['p0', 'p2'], ['p1', 'p3']]]), { ...ctxBase, mixed: true }).some(i => i.code === 'MIXED_VIOLATION' && !i.block)));
 test('checkRound 라벨에 등급 문자 없음', () => ok(checkRound(acRound, ctxBase).every(i => !/[ABC]/.test(i.label))));

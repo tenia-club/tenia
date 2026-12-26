@@ -330,7 +330,6 @@ export function regenerate(session, players, rankOrder, seed, opts = {}) {
 export function checkRound(round, ctx) {
   const issues = [];
   const seen = new Set();
-  const pts = (pid) => GRADE_POINTS[ctx.grades[pid]] || 2;
   const pairsBefore = new Set();
   for (const r of ctx.earlierRounds || []) for (const m of r.matches) for (const t of [m.a, m.b]) if (t[0] && t[1]) pairsBefore.add(pairKey(t[0], t[1]));
   for (const m of round.matches) {
@@ -344,7 +343,6 @@ export function checkRound(round, ctx) {
     const full = (t) => t[0] && t[1];
     if (!full(m.a) || !full(m.b)) continue;
     const gctx = { grade: ctx.grades };
-    if (Math.abs(pts(m.a[0]) + pts(m.a[1]) - pts(m.b[0]) - pts(m.b[1])) >= 2) issues.push({ court: m.court, code: 'SKILL_GAP', block: false, label: '실력 차 큼' });
     if (isAC(m.a, gctx) && isAC(m.b, gctx)) issues.push({ court: m.court, code: 'AC_VS_AC', block: false, label: '실력 조합 주의' });
     if (ctx.mixed && [m.a, m.b].some((t) => ctx.genders[t[0]] === ctx.genders[t[1]])) issues.push({ court: m.court, code: 'MIXED_VIOLATION', block: false, label: '혼복 조건 아님' });
     if (ctx.mode === 'team') {
